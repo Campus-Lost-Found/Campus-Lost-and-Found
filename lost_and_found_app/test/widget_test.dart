@@ -11,7 +11,10 @@ import 'package:shared_preferences_platform_interface/in_memory_shared_preferenc
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import 'package:lost_and_found_app/auth_service.dart';
+import 'package:lost_and_found_app/claim_report.dart';
+import 'package:lost_and_found_app/main.dart';
 import 'package:lost_and_found_app/lost_report.dart';
+import 'package:lost_and_found_app/profile_page.dart';
 import 'package:lost_and_found_app/user_access.dart';
 
 void main() {
@@ -70,6 +73,36 @@ void main() {
     },
   );
 
+  test(
+    'Existing accounts stay signed in and first run requires sign up',
+    () async {
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      await AuthService.initialize();
+
+      await AuthService.register(
+        'Returning Student',
+        'returning@gmail.com',
+        'returning-pass-123',
+      );
+      expect(await AuthService.hasUsableAccounts(), isTrue);
+      final user = await AuthService.login(
+        'returning@gmail.com',
+        'returning-pass-123',
+        rememberMe: true,
+      );
+      AuthService.setCurrentUserForTesting(null);
+
+      final restored = await AuthService.restoreSession();
+      expect(restored?.id, user!.id);
+      expect(AuthService.currentUser?.email, 'returning@gmail.com');
+
+      await AuthService.signOut();
+      AuthService.setCurrentUserForTesting(null);
+      expect(await AuthService.restoreSession(), isNull);
+    },
+  );
+
   testWidgets(
     'Preconfigured staff can set their password through registration',
     (WidgetTester tester) async {
@@ -99,7 +132,10 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Account created! You can now log in.'), findsOneWidget);
+      expect(
+        find.text('Account created! You are now signed in.'),
+        findsOneWidget,
+      );
       expect(
         (await AuthService.login(
           'staff.one@gmail.com',
@@ -268,6 +304,20 @@ void main() {
     expect(find.text('Lost report submitted successfully.'), findsOneWidget);
   });
 
+  testWidgets('First run opens sign up', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(900, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      const LostAndFoundApp(isSignedIn: false, needsSignUp: true),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Create your account'), findsOneWidget);
+    expect(find.text('Welcome back'), findsNothing);
+  });
+
   testWidgets('Login UI renders', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(900, 800);
     tester.view.devicePixelRatio = 1;
@@ -322,12 +372,13 @@ void main() {
     await tester.tap(createAccount);
     await tester.pumpAndSettle();
 
-    expect(find.text('Account created! You can now log in.'), findsOneWidget);
-    final student = await AuthService.login(
-      'signup-flow-test@gmail.com',
-      'student-pass-123',
+    expect(
+      find.text('Account created! You are now signed in.'),
+      findsOneWidget,
     );
-    expect(student?.role, UserRole.student);
+    expect(AuthService.currentUser?.email, 'signup-flow-test@gmail.com');
+    expect(AuthService.currentUser?.role, UserRole.student);
+    expect(find.byType(MyReportsPage), findsOneWidget);
   });
 
   testWidgets('Students are denied direct access to staff review', (
@@ -485,5 +536,93 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Lost Wallet'), findsOneWidget);
     expect(find.text('Key Ring'), findsOneWidget);
+  });
+
+  test('Users can update profile details and change their password', () async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    await AuthService.register(
+      'Original Name',
+      'profile@gmail.com',
+      'old-pass-123',
+    );
+    final user = await AuthService.login('profile@gmail.com', 'old-pass-123');
+    expect(user, isNotNull);
+
+    final updated = await AuthService.updateProfile(
+      name: 'Updated Name',
+      email: 'new-profile@gmail.com',
+    );
+    expect(updated.name, 'Updated Name');
+    expect(AuthService.currentUser?.email, 'new-profile@gmail.com');
+
+    await expectLater(
+      AuthService.changePassword(
+        currentPassword: 'wrong-pass',
+        newPassword: 'new-pass-123',
+      ),
+      throwsA(isA<StateError>()),
+    );
+    await AuthService.changePassword(
+      currentPassword: 'old-pass-123',
+      newPassword: 'new-pass-123',
+    );
+    expect(AuthService.currentUser?.passwordHash, isNot(user!.passwordHash));
+
+    await AuthService.signOut();
+    expect(
+      await AuthService.login('new-profile@gmail.com', 'new-pass-123'),
+      isNotNull,
+    );
+    expect(
+      await AuthService.login('profile@gmail.com', 'old-pass-123'),
+      isNull,
+    );
+  });
+
+  testWidgets('Profile page lets a signed-in user edit personal details', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    tester.view.physicalSize = const Size(900, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await AuthService.register(
+      'Profile Student',
+      'profile-ui@gmail.com',
+      'student-pass-123',
+    );
+    final user = await AuthService.login(
+      'profile-ui@gmail.com',
+      'student-pass-123',
+    );
+    AuthService.setCurrentUserForTesting(user);
+    LostReportSession.signIn(user!.email);
+    addTearDown(() {
+      AuthService.setCurrentUserForTesting(null);
+      LostReportSession.signOut();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: ProfilePage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('My profile'), findsOneWidget);
+    expect(find.byKey(const Key('profile-name-field')), findsOneWidget);
+    expect(find.byKey(const Key('password-change-button')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('profile-name-field')),
+      'Updated Student',
+    );
+    final saveButton = find.byKey(const Key('profile-save-button'));
+    await tester.ensureVisible(saveButton);
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+
+    expect(AuthService.currentUser?.name, 'Updated Student');
+    expect(find.text('Profile updated successfully.'), findsOneWidget);
   });
 }

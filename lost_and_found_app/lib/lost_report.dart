@@ -6,6 +6,7 @@ import 'package:lost_and_found_app/upload_pic.dart';
 
 import 'app_style.dart';
 import 'auth_service.dart';
+import 'claim_report.dart';
 import 'local_store.dart';
 
 const Color _blue = Color(0xFF2563EB);
@@ -318,128 +319,6 @@ class LostReportRepository {
     reports.add(report);
     await _save(reports);
     return report;
-  }
-}
-
-class LostReportClaim {
-  final String id;
-  final String claimantId;
-  final String reportId;
-  final String claimantEmail;
-  final String details;
-  final String status;
-  final DateTime createdAt;
-
-  const LostReportClaim({
-    required this.id,
-    required this.claimantId,
-    required this.reportId,
-    required this.claimantEmail,
-    required this.details,
-    required this.status,
-    required this.createdAt,
-  });
-
-  factory LostReportClaim.fromJson(Map<String, dynamic> data) {
-    return LostReportClaim(
-      id: data['id'] as String,
-      claimantId: data['claimantId'] as String,
-      reportId: data['reportId'] as String,
-      claimantEmail: data['claimantEmail'] as String,
-      details: data['details'] as String,
-      status: data['status'] as String,
-      createdAt: DateTime.parse(data['createdAt'] as String),
-    );
-  }
-
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'claimantId': claimantId,
-    'reportId': reportId,
-    'claimantEmail': claimantEmail,
-    'details': details,
-    'status': status,
-    'createdAt': createdAt.toIso8601String(),
-  };
-}
-
-class LostReportClaimRepository {
-  static const String _storageKey = 'campus_find_claims';
-
-  static Future<List<LostReportClaim>> _claims() async {
-    final records = await LocalStore.readRecords(_storageKey);
-    return records.map(LostReportClaim.fromJson).toList(growable: true);
-  }
-
-  static Future<void> _save(List<LostReportClaim> claims) async {
-    await LocalStore.writeRecords(
-      _storageKey,
-      claims.map((claim) => claim.toJson()).toList(),
-    );
-  }
-
-  static Future<LostReportClaim> submit({
-    required String reportId,
-    required String details,
-  }) async {
-    final user = AuthService.currentUser;
-    if (user == null) throw const AccessDeniedException();
-    final createdAt = DateTime.now();
-    final claim = LostReportClaim(
-      id: LocalStore.createId(),
-      claimantId: user.id,
-      reportId: reportId,
-      claimantEmail: user.email,
-      details: details.trim(),
-      status: 'Pending',
-      createdAt: createdAt,
-    );
-    final claims = await _claims();
-    final existing = claims.where(
-      (item) => item.reportId == reportId && item.claimantId == user.id,
-    );
-    if (existing.isNotEmpty) return existing.first;
-    claims.add(claim);
-    await _save(claims);
-    return claim;
-  }
-
-  static Future<List<LostReportClaim>> claimsFor(String claimantId) async {
-    final claims = await _claims();
-    final ownedClaims = claims
-        .where((claim) => claim.claimantId == claimantId)
-        .toList();
-    ownedClaims.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return List<LostReportClaim>.unmodifiable(ownedClaims);
-  }
-
-  static Future<List<LostReportClaim>> allForStaffReview() async {
-    AuthService.requireStaff();
-    return List<LostReportClaim>.unmodifiable(await _claims());
-  }
-
-  static Future<void> review(String claimId, String status) async {
-    AuthService.requireStaff();
-    const allowedStatuses = {'Pending', 'Approved', 'Rejected'};
-    if (!allowedStatuses.contains(status)) {
-      throw ArgumentError.value(status, 'status', 'Unsupported claim status');
-    }
-    final claims = await _claims();
-    final index = claims.indexWhere((claim) => claim.id == claimId);
-    if (index < 0) {
-      throw ArgumentError.value(claimId, 'claimId', 'Claim not found');
-    }
-    final claim = claims[index];
-    claims[index] = LostReportClaim(
-      id: claim.id,
-      claimantId: claim.claimantId,
-      reportId: claim.reportId,
-      claimantEmail: claim.claimantEmail,
-      details: claim.details,
-      status: status,
-      createdAt: claim.createdAt,
-    );
-    await _save(claims);
   }
 }
 
@@ -887,7 +766,11 @@ class _CampusHeaderState extends State<CampusHeader> {
     return PopupMenuButton<String>(
       tooltip: '$email · $roleLabel',
       onSelected: (value) {
-        if (value == 'sign-out') _signOut();
+        if (value == 'profile') {
+          Navigator.of(context).pushNamed('/profile');
+        } else if (value == 'sign-out') {
+          _signOut();
+        }
       },
       itemBuilder: (_) => <PopupMenuEntry<String>>[
         PopupMenuItem<String>(
@@ -907,6 +790,16 @@ class _CampusHeaderState extends State<CampusHeader> {
           ),
         ),
         const PopupMenuDivider(),
+        const PopupMenuItem<String>(
+          value: 'profile',
+          child: Row(
+            children: [
+              Icon(Icons.person_outline, size: 18),
+              SizedBox(width: 10),
+              Text('My profile'),
+            ],
+          ),
+        ),
         const PopupMenuItem<String>(
           value: 'sign-out',
           child: Row(
@@ -2572,270 +2465,6 @@ class _EmptyReviewQueue extends StatelessWidget {
       message: 'New submissions will appear here automatically.',
     ),
   );
-}
-
-Future<LostReportClaim?> showClaimDialog(
-  BuildContext context,
-  LostReport report,
-) async {
-  final detailsController = TextEditingController();
-  final claim = await showDialog<LostReportClaim>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text('Claim "${report.title}"'),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Describe how you can identify this item. Staff will review your claim.',
-              style: TextStyle(fontSize: 13, color: AppColors.muted),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('claim-details'),
-              controller: detailsController,
-              maxLines: 4,
-              decoration: AppStyle.field('Identifying details'),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('submit-claim'),
-          onPressed: () async {
-            try {
-              final submitted = await LostReportClaimRepository.submit(
-                reportId: report.id,
-                details: detailsController.text.trim().isEmpty
-                    ? 'I believe this item is mine.'
-                    : detailsController.text.trim(),
-              );
-              if (dialogContext.mounted) {
-                Navigator.pop(dialogContext, submitted);
-              }
-            } on StateError catch (error) {
-              if (dialogContext.mounted) {
-                ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  SnackBar(content: Text('Could not submit: ${error.message}')),
-                );
-              }
-            } on AccessDeniedException {
-              if (dialogContext.mounted) {
-                ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  const SnackBar(
-                    content: Text('Please sign in to claim an item.'),
-                  ),
-                );
-              }
-            }
-          },
-          style: AppStyle.primaryButton(),
-          child: const Text('Submit claim'),
-        ),
-      ],
-    ),
-  );
-  detailsController.dispose();
-  return claim;
-}
-
-class _ClaimsView {
-  const _ClaimsView(this.claims, this.titles);
-
-  final List<LostReportClaim> claims;
-  final Map<String, String> titles;
-}
-
-class MyClaimsPage extends StatefulWidget {
-  const MyClaimsPage({super.key});
-
-  @override
-  State<MyClaimsPage> createState() => _MyClaimsPageState();
-}
-
-class _MyClaimsPageState extends State<MyClaimsPage> {
-  late Future<_ClaimsView> _claims;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  void _load() {
-    final user = AuthService.currentUser;
-    if (user == null) {
-      _claims = Future.value(const _ClaimsView([], {}));
-      return;
-    }
-    _claims =
-        Future.wait(<Future<dynamic>>[
-          LostReportClaimRepository.claimsFor(user.id),
-          LostReportRepository.allListings(),
-        ]).then((values) {
-          final claims = values[0] as List<LostReportClaim>;
-          final reports = values[1] as List<LostReport>;
-          return _ClaimsView(claims, <String, String>{
-            for (final report in reports) report.id: report.title,
-          });
-        });
-  }
-
-  Future<void> _refresh() async {
-    _load();
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (AuthService.currentUser == null) {
-      return Scaffold(
-        backgroundColor: AppColors.canvas,
-        body: Center(
-          child: FilledButton.icon(
-            onPressed: () =>
-                Navigator.of(context)
-                    .pushNamedAndRemoveUntil('/login', (_) => false),
-            icon: const Icon(Icons.login),
-            label: const Text('Sign in to view your claims'),
-            style: AppStyle.primaryButton(),
-          ),
-        ),
-      );
-    }
-
-    return Scaffold(
-      backgroundColor: AppColors.canvas,
-      body: Column(
-        children: [
-          const CampusHeader(activeItem: 'My Claims'),
-          Expanded(
-            child: FutureBuilder<_ClaimsView>(
-              future: _claims,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Text('Could not load claims: ${snapshot.error}'),
-                  );
-                }
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final claims = snapshot.data!.claims;
-                final titles = snapshot.data!.titles;
-                return RefreshIndicator(
-                  onRefresh: _refresh,
-                  child: ListView(
-                    padding: const EdgeInsets.all(24),
-                    children: [
-                      const Text(
-                        'My claims',
-                        style: TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.ink,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Track the items you have asked to reclaim.',
-                        style: TextStyle(fontSize: 13, color: AppColors.muted),
-                      ),
-                      const SizedBox(height: 20),
-                      if (claims.isEmpty)
-                        Container(
-                          padding: const EdgeInsets.all(32),
-                          decoration: AppStyle.card(),
-                          child: Column(
-                            children: [
-                              Icon(
-                                Icons.app_registration_outlined,
-                                size: 42,
-                                color: AppColors.muted,
-                              ),
-                              const SizedBox(height: 12),
-                              const Text('You have not claimed any items yet.'),
-                              const SizedBox(height: 16),
-                              FilledButton.icon(
-                                onPressed: () =>
-                                    Navigator.of(context).pushNamed('/browse'),
-                                icon: const Icon(Icons.search),
-                                label: const Text('Browse items'),
-                                style: AppStyle.primaryButton(),
-                              ),
-                            ],
-                          ),
-                        )
-                      else
-                        for (final claim in claims) ...[
-                          _claimCard(claim, titles[claim.reportId]),
-                          const SizedBox(height: 12),
-                        ],
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _claimCard(LostReportClaim claim, String? title) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: AppStyle.card(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title ?? 'Report ${claim.reportId}',
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
-                  ),
-                ),
-              ),
-              Chip(
-                label: Text(claim.status),
-                backgroundColor: claim.status == 'Approved'
-                    ? AppColors.successSoft
-                    : AppColors.primarySoft,
-                labelStyle: TextStyle(
-                  color: claim.status == 'Approved'
-                      ? AppColors.success
-                      : AppColors.primaryBright,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(claim.details, style: const TextStyle(color: AppColors.ink)),
-          const SizedBox(height: 10),
-          Text(
-            'Submitted ${formatReportDate(claim.createdAt)}',
-            style: const TextStyle(fontSize: 12, color: AppColors.muted),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class RoleManagementPage extends StatefulWidget {

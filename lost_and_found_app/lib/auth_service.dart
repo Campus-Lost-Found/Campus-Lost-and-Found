@@ -73,6 +73,21 @@ class UserRecord {
     passwordHash: passwordHash,
     role: newRole,
   );
+
+  UserRecord copyWith({
+    String? name,
+    String? email,
+    String? passwordSalt,
+    String? passwordHash,
+    UserRole? role,
+  }) => UserRecord(
+    id: id,
+    name: name ?? this.name,
+    email: email ?? this.email,
+    passwordSalt: passwordSalt ?? this.passwordSalt,
+    passwordHash: passwordHash ?? this.passwordHash,
+    role: role ?? this.role,
+  );
 }
 
 class AccessDeniedException implements Exception {
@@ -129,11 +144,24 @@ class AuthService {
     return users;
   }
 
+  static Future<void> _writeUsers(List<UserRecord> users) =>
+      LocalStore.writeRecords(
+        _usersKey,
+        users.map((record) => record.toJson()).toList(),
+      );
+
   static Future<void> initialize() async {
     await _users();
   }
 
   static Future<bool> hasUsers() async => (await _users()).isNotEmpty;
+
+  static Future<bool> hasUsableAccounts() async {
+    final users = await _users(provisionStaff: false);
+    return users.any(
+      (user) => user.passwordSalt.isNotEmpty && user.passwordHash.isNotEmpty,
+    );
+  }
 
   static Future<bool> needsStaffPasswordSetup(String email) async {
     final normalizedEmail = email.trim().toLowerCase();
@@ -260,6 +288,76 @@ class AuthService {
       }
     }
     return null;
+  }
+
+  static Future<UserRecord> updateProfile({
+    required String name,
+    required String email,
+  }) async {
+    final current = _currentUser;
+    if (current == null) throw const AccessDeniedException();
+
+    final trimmedName = name.trim();
+    final normalizedEmail = email.trim().toLowerCase();
+    if (trimmedName.isEmpty) {
+      throw StateError('Please enter your name.');
+    }
+    if (!normalizedEmail.contains('@') || !normalizedEmail.contains('.')) {
+      throw StateError('Please enter a valid email.');
+    }
+    if (_preconfiguredStaffEmails.contains(current.email) &&
+        normalizedEmail != current.email) {
+      throw StateError('This staff email is managed by the administrator.');
+    }
+
+    final users = await _users();
+    final index = users.indexWhere((user) => user.id == current.id);
+    if (index < 0) {
+      throw StateError('Your account could not be found.');
+    }
+    if (users.any(
+      (user) => user.id != current.id && user.email == normalizedEmail,
+    )) {
+      throw StateError('An account with this email already exists.');
+    }
+
+    final updated = current.copyWith(name: trimmedName, email: normalizedEmail);
+    users[index] = updated;
+    await _writeUsers(users);
+    _currentUser = updated;
+    return updated;
+  }
+
+  static Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final current = _currentUser;
+    if (current == null) throw const AccessDeniedException();
+    if (current.passwordHash.isEmpty) {
+      throw StateError('Set your staff password through registration first.');
+    }
+    if (_hash(currentPassword, current.passwordSalt) != current.passwordHash) {
+      throw StateError('Current password is incorrect.');
+    }
+    if (newPassword.length < 6) {
+      throw StateError('New password must be at least 6 characters.');
+    }
+
+    final users = await _users();
+    final index = users.indexWhere((user) => user.id == current.id);
+    if (index < 0) {
+      throw StateError('Your account could not be found.');
+    }
+
+    final salt = _makeSalt();
+    final updated = current.copyWith(
+      passwordSalt: salt,
+      passwordHash: _hash(newPassword, salt),
+    );
+    users[index] = updated;
+    await _writeUsers(users);
+    _currentUser = updated;
   }
 
   static Future<void> signOut() async {

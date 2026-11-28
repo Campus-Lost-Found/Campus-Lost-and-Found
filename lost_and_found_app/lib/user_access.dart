@@ -20,7 +20,7 @@ class _LoginPageState extends State<LoginPage> {
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   bool _obscurePassword = true;
-  bool _rememberMe = false;
+  bool _rememberMe = true;
   bool _isLoading = false;
   String? _error;
 
@@ -543,11 +543,28 @@ class _RegisterPageState extends State<RegisterPage> {
         setState(() => _error = error);
         return;
       }
+      final user = await AuthService.login(
+        _emailCtrl.text,
+        _passwordCtrl.text,
+        rememberMe: true,
+      );
+      if (user == null) {
+        if (mounted) {
+          setState(() => _error = 'Account created. Please sign in.');
+        }
+        return;
+      }
+      LostReportSession.signIn(user.email);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Account created! You can now log in.')),
+        const SnackBar(
+          content: Text('Account created! You are now signed in.'),
+        ),
       );
-      Navigator.pop(context);
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const MyReportsPage()),
+      );
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message.toString());
     } finally {
