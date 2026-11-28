@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:lost_and_found_app/upload_pic.dart';
 
+import 'app_style.dart';
 import 'auth_service.dart';
 import 'local_store.dart';
 
@@ -12,7 +13,6 @@ const Color _lightBlue = Color(0xFFEFF6FF);
 const Color _ink = Color(0xFF111827);
 const Color _muted = Color(0xFF6B7280);
 const Color _border = Color(0xFFE5E7EB);
-const Color _canvas = Color(0xFFF5F7FA);
 const Color _success = Color(0xFF16A34A);
 
 class LostReport {
@@ -28,6 +28,7 @@ class LostReport {
   final DateTime createdAt;
   final Uint8List? photoBytes;
   final String? photoName;
+  final String type;
 
   const LostReport({
     required this.id,
@@ -42,7 +43,11 @@ class LostReport {
     required this.createdAt,
     this.photoBytes,
     this.photoName,
+    this.type = 'lost',
   });
+
+  bool get isFound => type == 'found';
+  String get typeLabel => isFound ? 'Found' : 'Lost';
 
   factory LostReport.fromJson(Map<String, dynamic> data) {
     return LostReport(
@@ -60,6 +65,7 @@ class LostReport {
           ? null
           : base64Decode(data['photoBytes'] as String),
       photoName: data['photoName'] as String?,
+      type: data['type'] as String? ?? 'lost',
     );
   }
 
@@ -76,6 +82,7 @@ class LostReport {
     'createdAt': createdAt.toIso8601String(),
     'photoBytes': photoBytes == null ? null : base64Encode(photoBytes!),
     'photoName': photoName,
+    'type': type,
   };
 }
 
@@ -213,6 +220,7 @@ class LostReportRepository {
       createdAt: report.createdAt,
       photoBytes: report.photoBytes,
       photoName: report.photoName,
+      type: report.type,
     );
     await _save(reports);
   }
@@ -245,6 +253,7 @@ class LostReportRepository {
       createdAt: report.createdAt,
       photoBytes: report.photoBytes,
       photoName: report.photoName,
+      type: report.type,
     );
     reports[index] = edited;
     await _save(reports);
@@ -285,6 +294,7 @@ class LostReportRepository {
     required String location,
     Uint8List? photoBytes,
     String? photoName,
+    String type = 'lost',
   }) async {
     final user = AuthService.currentUser;
     if (user == null) throw const AccessDeniedException();
@@ -302,6 +312,7 @@ class LostReportRepository {
       createdAt: now,
       photoBytes: photoBytes,
       photoName: photoName,
+      type: type,
     );
     final reports = await _reports();
     reports.add(report);
@@ -384,9 +395,22 @@ class LostReportClaimRepository {
       createdAt: createdAt,
     );
     final claims = await _claims();
+    final existing = claims.where(
+      (item) => item.reportId == reportId && item.claimantId == user.id,
+    );
+    if (existing.isNotEmpty) return existing.first;
     claims.add(claim);
     await _save(claims);
     return claim;
+  }
+
+  static Future<List<LostReportClaim>> claimsFor(String claimantId) async {
+    final claims = await _claims();
+    final ownedClaims = claims
+        .where((claim) => claim.claimantId == claimantId)
+        .toList();
+    ownedClaims.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return List<LostReportClaim>.unmodifiable(ownedClaims);
   }
 
   static Future<List<LostReportClaim>> allForStaffReview() async {
@@ -505,12 +529,6 @@ const List<String> _dominantColors = <String>[
   'Other',
 ];
 
-const List<String> _headerMenuItems = <String>[
-  'Browse Items',
-  'Report Item',
-  'My Claims',
-];
-
 String formatReportDate(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-'
     '${date.month.toString().padLeft(2, '0')}-'
@@ -541,34 +559,118 @@ InputDecoration _fieldDecoration(
   );
 }
 
-class CampusHeader extends StatelessWidget {
+class _HeaderLink {
+  const _HeaderLink(this.label, this.route, this.icon);
+
+  final String label;
+  final String route;
+  final IconData icon;
+}
+
+class CampusHeader extends StatefulWidget {
   const CampusHeader({
     super.key,
     required this.activeItem,
     this.onPostLostItem,
     this.onBrowseItems,
+    this.onSearch,
   });
 
   final String activeItem;
   final VoidCallback? onPostLostItem;
   final VoidCallback? onBrowseItems;
+  final ValueChanged<String>? onSearch;
+
+  @override
+  State<CampusHeader> createState() => _CampusHeaderState();
+}
+
+class _CampusHeaderState extends State<CampusHeader> {
+  final _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<_HeaderLink> get _links => <_HeaderLink>[
+    const _HeaderLink('Browse Items', '/browse', Icons.grid_view_outlined),
+    const _HeaderLink('Report Item', '/report', Icons.add_circle_outline),
+    const _HeaderLink(
+      'Turn In Found Item',
+      '/found',
+      Icons.find_in_page_outlined,
+    ),
+    const _HeaderLink(
+      'My Claims',
+      '/claims',
+      Icons.assignment_turned_in_outlined,
+    ),
+    if (AuthService.canReview)
+      const _HeaderLink(
+        'Staff Review',
+        '/staff',
+        Icons.admin_panel_settings_outlined,
+      ),
+    if (AuthService.canManageRoles)
+      const _HeaderLink(
+        'Manage Roles',
+        '/roles',
+        Icons.manage_accounts_outlined,
+      ),
+  ];
+
+  void _openLink(_HeaderLink link) {
+    if (link.label == widget.activeItem) return;
+    if (link.label == 'Browse Items' && widget.onBrowseItems != null) {
+      widget.onBrowseItems!();
+      return;
+    }
+    if (link.label == 'Report Item' && widget.onPostLostItem != null) {
+      widget.onPostLostItem!();
+      return;
+    }
+    Navigator.of(context).pushNamed(link.route);
+  }
+
+  void _openSearch([String? query]) {
+    final value = (query ?? _searchController.text).trim();
+    if (widget.onSearch != null) {
+      widget.onSearch!(value);
+      return;
+    }
+    Navigator.of(context).pushNamed('/search', arguments: value);
+  }
+
+  Future<void> _signOut() async {
+    await AuthService.signOut();
+    LostReportSession.signOut();
+    if (!mounted) return;
+    Navigator.of(context).pushNamedAndRemoveUntil('/login', (_) => false);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final email = LostReportSession.email ?? '';
+    final email =
+        LostReportSession.email ?? AuthService.currentUser?.email ?? '';
     final localPart = email.split('@').first;
     final initials = localPart.isEmpty
         ? 'GU'
         : localPart
               .substring(0, localPart.length < 2 ? localPart.length : 2)
               .toUpperCase();
+    final roleLabel = AuthService.currentRole?.label ?? 'Guest';
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpace.xl,
+        vertical: AppSpace.md,
+      ),
       decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: _border)),
+        color: AppColors.surface,
+        border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -576,16 +678,16 @@ class CampusHeader extends StatelessWidget {
             return Row(
               children: [
                 _brand(),
-                const SizedBox(width: 24),
-                ..._menuItems(context),
+                const SizedBox(width: 20),
+                ..._menuItems(),
                 const Spacer(),
-                SizedBox(width: 220, child: _searchField()),
-                const SizedBox(width: 12),
+                SizedBox(width: 210, child: _searchField()),
+                const SizedBox(width: 8),
                 _notifications(context),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
                 _cta(),
                 const SizedBox(width: 12),
-                _avatar(initials),
+                _account(initials, email, roleLabel),
               ],
             );
           }
@@ -597,18 +699,22 @@ class CampusHeader extends StatelessWidget {
                   _brand(),
                   const Spacer(),
                   _notifications(context),
-                  const SizedBox(width: 8),
-                  _cta(),
-                  const SizedBox(width: 8),
-                  _avatar(initials),
+                  const SizedBox(width: 4),
+                  _account(initials, email, roleLabel),
                 ],
               ),
               const SizedBox(height: 10),
-              SizedBox(width: double.infinity, child: _searchField()),
+              Row(
+                children: [
+                  Expanded(child: _searchField()),
+                  const SizedBox(width: 8),
+                  _cta(compact: true),
+                ],
+              ),
               const SizedBox(height: 8),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: Row(children: _menuItems(context)),
+                child: Row(children: _menuItems()),
               ),
             ],
           );
@@ -622,36 +728,56 @@ class CampusHeader extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 36,
-          height: 36,
+          width: 38,
+          height: 38,
           decoration: BoxDecoration(
-            color: _blue,
-            borderRadius: BorderRadius.circular(10),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[AppColors.primaryBright, AppColors.primaryDeep],
+            ),
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            boxShadow: const <BoxShadow>[
+              BoxShadow(
+                color: Color(0x332563EB),
+                blurRadius: 10,
+                offset: Offset(0, 3),
+              ),
+            ],
           ),
-          child: const Icon(Icons.search, color: Colors.white, size: 20),
+          child: const Icon(
+            Icons.search_rounded,
+            color: Colors.white,
+            size: 21,
+          ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: AppSpace.md),
         const Text(
           'CampusFind',
           style: TextStyle(
             fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: _ink,
+            fontWeight: FontWeight.w800,
+            color: AppColors.ink,
+            letterSpacing: -0.4,
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: AppSpace.sm),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpace.sm,
+            vertical: AppSpace.xs,
+          ),
           decoration: BoxDecoration(
-            color: _lightBlue,
-            borderRadius: BorderRadius.circular(6),
+            color: AppColors.primarySoft,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
           child: const Text(
             'CADT',
             style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: _blue,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.8,
+              color: AppColors.primaryBright,
             ),
           ),
         ),
@@ -659,33 +785,37 @@ class CampusHeader extends StatelessWidget {
     );
   }
 
-  List<Widget> _menuItems(BuildContext context) => <Widget>[
-    for (final item in _headerMenuItems) _menuButton(context, item),
+  List<Widget> _menuItems() => <Widget>[
+    for (final link in _links) _menuButton(link),
   ];
 
-  Widget _menuButton(BuildContext context, String label) {
-    final active = label == activeItem;
+  Widget _menuButton(_HeaderLink link) {
+    final active = link.label == widget.activeItem;
     return Padding(
-      padding: const EdgeInsets.only(right: 4),
-      child: TextButton(
-        onPressed: active
-            ? () {}
-            : label == 'Browse Items' && onBrowseItems != null
-            ? onBrowseItems
-            : () => ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(SnackBar(content: Text('$label is coming soon.'))),
-        style: TextButton.styleFrom(
-          backgroundColor: active ? _lightBlue : Colors.transparent,
-          foregroundColor: active ? _blue : _muted,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      padding: const EdgeInsets.only(right: AppSpace.xs),
+      child: TextButton.icon(
+        onPressed: active ? null : () => _openLink(link),
+        icon: Icon(
+          link.icon,
+          size: 16,
+          color: active ? AppColors.primaryBright : AppColors.muted,
         ),
-        child: Text(
-          label,
+        label: Text(
+          link.label,
           style: TextStyle(
             fontSize: 13,
-            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+        style: TextButton.styleFrom(
+          backgroundColor: active ? AppColors.primarySoft : Colors.transparent,
+          foregroundColor: active ? AppColors.primaryBright : AppColors.inkSoft,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpace.md,
+            vertical: AppSpace.sm + 2,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
           ),
         ),
       ),
@@ -694,67 +824,135 @@ class CampusHeader extends StatelessWidget {
 
   Widget _searchField() {
     return TextField(
+      controller: _searchController,
       decoration: InputDecoration(
-        hintText: 'Search items...',
-        hintStyle: const TextStyle(fontSize: 13, color: _muted),
-        prefixIcon: const Icon(Icons.search, size: 18, color: _muted),
+        hintText: 'Search lost or found items...',
+        hintStyle: AppText.muted,
+        prefixIcon: const Icon(Icons.search, size: 18, color: AppColors.muted),
+        suffixIcon: IconButton(
+          tooltip: 'Search',
+          icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+          onPressed: () => _openSearch(),
+        ),
         filled: true,
-        fillColor: const Color(0xFFF3F4F6),
-        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+        fillColor: AppColors.surfaceAlt,
+        contentPadding: const EdgeInsets.symmetric(vertical: AppSpace.sm + 2),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide.none,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderSide: const BorderSide(color: AppColors.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderSide: const BorderSide(color: AppColors.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderSide: const BorderSide(
+            color: AppColors.primaryBright,
+            width: 1.5,
+          ),
         ),
       ),
+      textInputAction: TextInputAction.search,
+      onSubmitted: _openSearch,
     );
   }
 
   Widget _notifications(BuildContext context) {
-    return Stack(
-      children: [
-        IconButton(
-          icon: const Icon(Icons.notifications_none, color: _muted),
-          tooltip: 'Notifications',
-          onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No new notifications.')),
+    return IconButton(
+      icon: const Icon(Icons.notifications_none, color: AppColors.muted),
+      tooltip: 'Notifications',
+      onPressed: () => ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('No new notifications.'))),
+    );
+  }
+
+  Widget _cta({bool compact = false}) {
+    return FilledButton.icon(
+      onPressed: widget.onPostLostItem ?? () => _openLink(_links[1]),
+      icon: const Icon(Icons.add_rounded, size: 18),
+      label: Text(compact ? 'Report' : 'Post Lost Item'),
+      style: AppStyle.primaryButton().copyWith(
+        padding: WidgetStateProperty.all(
+          const EdgeInsets.symmetric(
+            horizontal: AppSpace.lg,
+            vertical: AppSpace.md,
           ),
         ),
-        const Positioned(
-          right: 9,
-          top: 9,
-          child: CircleAvatar(radius: 4, backgroundColor: Colors.red),
+      ),
+    );
+  }
+
+  Widget _account(String initials, String email, String roleLabel) {
+    return PopupMenuButton<String>(
+      tooltip: '$email · $roleLabel',
+      onSelected: (value) {
+        if (value == 'sign-out') _signOut();
+      },
+      itemBuilder: (_) => <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          enabled: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                email,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+              Text(roleLabel, style: const TextStyle(fontSize: 11)),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(),
+        const PopupMenuItem<String>(
+          value: 'sign-out',
+          child: Row(
+            children: [
+              Icon(Icons.logout, size: 18),
+              SizedBox(width: 10),
+              Text('Sign out'),
+            ],
+          ),
         ),
       ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.border, width: 2),
+            ),
+            child: CircleAvatar(
+              radius: 17,
+              backgroundColor: AppColors.primarySoft,
+              child: Text(
+                initials,
+                style: const TextStyle(
+                  color: AppColors.primaryBright,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+          ),
+          if (!compactMode) ...[
+            const SizedBox(width: 8),
+            Text(
+              roleLabel,
+              style: const TextStyle(fontSize: 12, color: AppColors.muted),
+            ),
+            const Icon(Icons.arrow_drop_down, size: 18, color: AppColors.muted),
+          ],
+        ],
+      ),
     );
   }
 
-  Widget _cta() {
-    return FilledButton(
-      onPressed: onPostLostItem ?? () {},
-      style: FilledButton.styleFrom(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      child: const Text('Post Lost Item', style: TextStyle(fontSize: 13)),
-    );
-  }
-
-  Widget _avatar(String initials) {
-    return CircleAvatar(
-      radius: 18,
-      backgroundColor: _lightBlue,
-      child: Text(
-        initials,
-        style: const TextStyle(
-          color: _blue,
-          fontWeight: FontWeight.w700,
-          fontSize: 12,
-        ),
-      ),
-    );
-  }
+  bool get compactMode => MediaQuery.sizeOf(context).width < 1100;
 }
 
 class ReportLostPage extends StatefulWidget {
@@ -813,9 +1011,7 @@ class _ReportLostPageState extends State<ReportLostPage> {
 
   Future<void> _openUploadPic() async {
     final uploaded = await Navigator.of(context).push<UploadedPhoto>(
-      MaterialPageRoute<UploadedPhoto>(
-        builder: (_) => const UploadPicPage(),
-      ),
+      MaterialPageRoute<UploadedPhoto>(builder: (_) => const UploadPicPage()),
     );
     if (uploaded == null || !mounted) return;
 
@@ -905,19 +1101,8 @@ class _ReportLostPageState extends State<ReportLostPage> {
   Widget _sectionCard({required Widget child}) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(
-            color: Color(0x0A111827),
-            blurRadius: 12,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.all(AppSpace.xl),
+      decoration: AppStyle.card(),
       child: child,
     );
   }
@@ -926,7 +1111,7 @@ class _ReportLostPageState extends State<ReportLostPage> {
   Widget build(BuildContext context) {
     final loggedIn = LostReportSession.email != null;
     return Scaffold(
-      backgroundColor: _canvas,
+      backgroundColor: AppColors.canvas,
       body: Column(
         children: [
           CampusHeader(
@@ -936,10 +1121,9 @@ class _ReportLostPageState extends State<ReportLostPage> {
               duration: const Duration(milliseconds: 250),
               curve: Curves.easeOut,
             ),
-            onBrowseItems: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const BrowseItemsPage()),
-            ),
+            onBrowseItems: () => Navigator.of(context).pushNamed('/browse'),
+            onSearch: (query) =>
+                Navigator.of(context).pushNamed('/search', arguments: query),
           ),
           Expanded(
             child: loggedIn
@@ -999,41 +1183,22 @@ class _ReportLostPageState extends State<ReportLostPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'INCIDENT INTAKE',
-          style: TextStyle(
-            color: _blue,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.4,
-          ),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Custody & Recovery Intake',
-          style: TextStyle(
-            color: _ink,
-            fontSize: 28,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Ticket ID: RW-2024-NEW',
-          style: TextStyle(color: _muted, fontSize: 13),
-        ),
+        const Text('INCIDENT INTAKE', style: AppText.overline),
+        const SizedBox(height: AppSpace.sm),
+        const Text('Custody & Recovery Intake', style: AppText.heading),
+        const SizedBox(height: AppSpace.xs),
+        Text('Ticket ID: RW-2024-NEW', style: AppText.muted),
       ],
     );
   }
 
   Widget _legend() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _border),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpace.lg,
+        vertical: AppSpace.md,
       ),
+      decoration: AppStyle.card(elevated: false),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1064,12 +1229,8 @@ class _ReportLostPageState extends State<ReportLostPage> {
       'Verification',
     ];
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
-      ),
+      padding: const EdgeInsets.all(AppSpace.lg),
+      decoration: AppStyle.card(elevated: false),
       child: Row(
         children: [
           for (var i = 0; i < labels.length; i++)
@@ -1930,6 +2091,7 @@ class _StaffReviewPageState extends State<StaffReviewPage> {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
+        backgroundColor: AppColors.canvas,
         appBar: AppBar(
           title: const Text('Staff review'),
           bottom: const TabBar(
@@ -2117,7 +2279,8 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
                   report.location.toLowerCase().contains(
                     _location.trim().toLowerCase(),
                   )) &&
-              (_reportType == 'All' || _reportType == 'Lost'),
+              (_reportType == 'All' ||
+                  report.type.toLowerCase() == _reportType.toLowerCase()),
         )
         .toList(growable: false);
   }
@@ -2163,7 +2326,7 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
   Widget build(BuildContext context) {
     if (AuthService.currentUser == null || LostReportSession.email == null) {
       return Scaffold(
-        backgroundColor: _canvas,
+        backgroundColor: AppColors.canvas,
         body: Column(
           children: [
             const CampusHeader(activeItem: 'Browse Items'),
@@ -2176,15 +2339,14 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
     }
 
     return Scaffold(
-      backgroundColor: _canvas,
+      backgroundColor: AppColors.canvas,
       body: Column(
         children: [
           CampusHeader(
             activeItem: 'Browse Items',
-            onPostLostItem: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const ReportLostPage()),
-            ),
+            onPostLostItem: () => Navigator.of(context).pushNamed('/report'),
+            onSearch: (query) =>
+                Navigator.of(context).pushNamed('/search', arguments: query),
           ),
           Expanded(
             child: FutureBuilder<List<LostReport>>(
@@ -2207,161 +2369,180 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(
-                            'Browse lost items',
-                            style: TextStyle(
-                              fontSize: 26,
-                              fontWeight: FontWeight.w700,
-                              color: _ink,
+                          AppPageHeader(
+                            eyebrow: 'ITEM DIRECTORY',
+                            title: 'Browse lost items',
+                            subtitle: 'Search the campus catalogue and claim items that belong to you.',
+                            actions: _hasActiveFilters
+                                ? <Widget>[
+                                    OutlinedButton.icon(
+                                      key: const Key('listing-clear-filters'),
+                                      onPressed: _clearFilters,
+                                      icon: const Icon(
+                                        Icons.clear_all,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Clear all'),
+                                    ),
+                                  ]
+                                : const <Widget>[],
+                          ),
+                          const SizedBox(height: AppSpace.xl),
+                          Container(
+                            padding: const EdgeInsets.all(AppSpace.lg),
+                            decoration: AppStyle.card(elevated: false),
+                            child: TextField(
+                              key: const Key('listing-search'),
+                              controller: _searchController,
+                              decoration: AppStyle.field(
+                                'Search listings',
+                                hint: 'Search by title or description',
+                                prefixIcon: const Icon(Icons.search, size: 20),
+                              ),
+                              textInputAction: TextInputAction.search,
+                              onChanged: (value) =>
+                                  setState(() => _keyword = value),
+                              onSubmitted: (value) =>
+                                  setState(() => _keyword = value),
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            key: const Key('listing-search'),
-                            controller: _searchController,
-                            decoration: _fieldDecoration(
-                              'Search listings',
-                              hint: 'Search by title or description',
-                              suffixIcon: const Icon(Icons.search),
-                            ),
-                            textInputAction: TextInputAction.search,
-                            onChanged: (value) =>
-                                setState(() => _keyword = value),
-                            onSubmitted: (value) =>
-                                setState(() => _keyword = value),
-                          ),
-                          const SizedBox(height: 16),
-                          LayoutBuilder(
-                            builder: (context, constraints) {
-                              final width = constraints.maxWidth > 680
-                                  ? (constraints.maxWidth - 16) / 2
-                                  : constraints.maxWidth;
-                              return Wrap(
-                                spacing: 16,
-                                runSpacing: 12,
-                                children: [
-                                  SizedBox(
-                                    width: width,
-                                    child: DropdownButtonFormField<String>(
-                                      key: const Key('listing-category-filter'),
-                                      initialValue: _category,
-                                      decoration: _fieldDecoration('Category'),
-                                      items: [
-                                        const DropdownMenuItem<String>(
-                                          value: null,
-                                          child: Text('All categories'),
+                          const SizedBox(height: AppSpace.lg),
+                          Container(
+                            padding: const EdgeInsets.all(AppSpace.lg),
+                            decoration: AppStyle.card(elevated: false),
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final width = constraints.maxWidth > 680
+                                    ? (constraints.maxWidth - 16) / 2
+                                    : constraints.maxWidth;
+                                return Wrap(
+                                  spacing: 16,
+                                  runSpacing: 12,
+                                  children: [
+                                    SizedBox(
+                                      width: width,
+                                      child: DropdownButtonFormField<String>(
+                                        key: const Key(
+                                          'listing-category-filter',
                                         ),
-                                        for (final category
-                                            in lostReportCategories)
-                                          DropdownMenuItem<String>(
-                                            value: category,
-                                            child: Text(category),
+                                        initialValue: _category,
+                                        decoration: _fieldDecoration(
+                                          'Category',
+                                        ),
+                                        items: [
+                                          const DropdownMenuItem<String>(
+                                            value: null,
+                                            child: Text('All categories'),
                                           ),
-                                      ],
-                                      onChanged: (value) =>
-                                          setState(() => _category = value),
+                                          for (final category
+                                              in lostReportCategories)
+                                            DropdownMenuItem<String>(
+                                              value: category,
+                                              child: Text(category),
+                                            ),
+                                        ],
+                                        onChanged: (value) =>
+                                            setState(() => _category = value),
+                                      ),
                                     ),
-                                  ),
-                                  SizedBox(
-                                    width: width,
-                                    child: TextField(
-                                      key: const Key('listing-date-filter'),
-                                      controller: _dateController,
-                                      readOnly: true,
-                                      onTap: _selectDate,
-                                      decoration: _fieldDecoration(
-                                        'Date lost',
-                                        hint: 'Any date',
-                                        suffixIcon: const Icon(
-                                          Icons.calendar_today,
+                                    SizedBox(
+                                      width: width,
+                                      child: TextField(
+                                        key: const Key('listing-date-filter'),
+                                        controller: _dateController,
+                                        readOnly: true,
+                                        onTap: _selectDate,
+                                        decoration: _fieldDecoration(
+                                          'Date lost',
+                                          hint: 'Any date',
+                                          suffixIcon: const Icon(
+                                            Icons.calendar_today,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  SizedBox(
-                                    width: width,
-                                    child: TextField(
-                                      key: const Key('listing-location-filter'),
-                                      controller: _locationController,
-                                      decoration: _fieldDecoration(
-                                        'Location',
-                                        hint: 'Filter by location',
+                                    SizedBox(
+                                      width: width,
+                                      child: TextField(
+                                        key: const Key(
+                                          'listing-location-filter',
+                                        ),
+                                        controller: _locationController,
+                                        decoration: _fieldDecoration(
+                                          'Location',
+                                          hint: 'Filter by location',
+                                        ),
+                                        onChanged: (value) =>
+                                            setState(() => _location = value),
                                       ),
-                                      onChanged: (value) =>
-                                          setState(() => _location = value),
                                     ),
-                                  ),
-                                  SizedBox(
-                                    width: width,
-                                    child: DropdownButtonFormField<String>(
-                                      key: const Key('listing-type-filter'),
-                                      initialValue: _reportType,
-                                      decoration: _fieldDecoration('Type'),
-                                      items: const [
-                                        DropdownMenuItem(
-                                          value: 'All',
-                                          child: Text('All types'),
-                                        ),
-                                        DropdownMenuItem(
-                                          value: 'Lost',
-                                          child: Text('Lost'),
-                                        ),
-                                        DropdownMenuItem(
-                                          value: 'Found',
-                                          child: Text('Found'),
-                                        ),
-                                      ],
-                                      onChanged: (value) {
-                                        if (value != null) {
-                                          setState(() => _reportType = value);
-                                        }
-                                      },
+                                    SizedBox(
+                                      width: width,
+                                      child: DropdownButtonFormField<String>(
+                                        key: const Key('listing-type-filter'),
+                                        initialValue: _reportType,
+                                        decoration: _fieldDecoration('Type'),
+                                        items: const [
+                                          DropdownMenuItem(
+                                            value: 'All',
+                                            child: Text('All types'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'Lost',
+                                            child: Text('Lost'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'Found',
+                                            child: Text('Found'),
+                                          ),
+                                        ],
+                                        onChanged: (value) {
+                                          if (value != null) {
+                                            setState(() => _reportType = value);
+                                          }
+                                        },
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
-                          if (_hasActiveFilters) ...[
-                            const SizedBox(height: 8),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton.icon(
-                                key: const Key('listing-clear-filters'),
-                                onPressed: _clearFilters,
-                                icon: const Icon(Icons.clear_all),
-                                label: const Text('Clear all'),
-                              ),
+                                  ],
+                                );
+                              },
                             ),
-                          ],
-                          const SizedBox(height: 8),
+                          ),
+                          const SizedBox(height: AppSpace.md),
                           if (listings.isEmpty)
-                            Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(24),
-                                child: Text(
-                                  !_hasActiveFilters
-                                      ? 'No listings available.'
-                                      : 'No listings match your search and filters.',
-                                  key: const Key('listing-empty-state'),
-                                ),
-                              ),
+                            AppEmptyState(
+                              key: const Key('listing-empty-state'),
+                              icon: Icons.search_off_rounded,
+                              title: !_hasActiveFilters
+                                  ? 'No listings available.'
+                                  : 'No listings match your search and filters.',
+                              message: 'Try another keyword or clear the filters to see all campus items.',
+                              action: _hasActiveFilters
+                                  ? OutlinedButton.icon(
+                                      onPressed: _clearFilters,
+                                      icon: const Icon(Icons.clear_all),
+                                      label: const Text('Clear all'),
+                                    )
+                                  : null,
                             )
                           else
                             for (final report in listings) ...[
-                              Card(
-                                color: Colors.white,
-                                child: ListTile(
-                                  title: Text(report.title),
-                                  subtitle: Text(
-                                    '${report.description}\n'
-                                    '${report.category} · ${report.location}\n'
-                                    'Lost · ${formatReportDate(report.dateLost)}',
-                                  ),
-                                  isThreeLine: true,
-                                ),
+                              AppListingCard(
+                                title: report.title,
+                                description: report.description,
+                                category: report.category,
+                                location: report.location,
+                                dateLabel: formatReportDate(report.dateLost),
+                                typeLabel: report.typeLabel,
+                                status: report.status,
+                                isFound: report.isFound,
+                                photoBytes: report.photoBytes,
+                                actionLabel: 'Claim item',
+                                onAction: () =>
+                                    showClaimDialog(context, report),
+                                onTap: () => showClaimDialog(context, report),
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: AppSpace.md),
                             ],
                         ],
                       ),
@@ -2383,9 +2564,278 @@ class _EmptyReviewQueue extends StatelessWidget {
   final String label;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Text(label, style: const TextStyle(color: Colors.grey)),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(AppSpace.xl),
+    child: AppEmptyState(
+      icon: Icons.inbox_outlined,
+      title: label,
+      message: 'New submissions will appear here automatically.',
+    ),
   );
+}
+
+Future<LostReportClaim?> showClaimDialog(
+  BuildContext context,
+  LostReport report,
+) async {
+  final detailsController = TextEditingController();
+  final claim = await showDialog<LostReportClaim>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text('Claim "${report.title}"'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Describe how you can identify this item. Staff will review your claim.',
+              style: TextStyle(fontSize: 13, color: AppColors.muted),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('claim-details'),
+              controller: detailsController,
+              maxLines: 4,
+              decoration: AppStyle.field('Identifying details'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('submit-claim'),
+          onPressed: () async {
+            try {
+              final submitted = await LostReportClaimRepository.submit(
+                reportId: report.id,
+                details: detailsController.text.trim().isEmpty
+                    ? 'I believe this item is mine.'
+                    : detailsController.text.trim(),
+              );
+              if (dialogContext.mounted) {
+                Navigator.pop(dialogContext, submitted);
+              }
+            } on StateError catch (error) {
+              if (dialogContext.mounted) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  SnackBar(content: Text('Could not submit: ${error.message}')),
+                );
+              }
+            } on AccessDeniedException {
+              if (dialogContext.mounted) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  const SnackBar(
+                    content: Text('Please sign in to claim an item.'),
+                  ),
+                );
+              }
+            }
+          },
+          style: AppStyle.primaryButton(),
+          child: const Text('Submit claim'),
+        ),
+      ],
+    ),
+  );
+  detailsController.dispose();
+  return claim;
+}
+
+class _ClaimsView {
+  const _ClaimsView(this.claims, this.titles);
+
+  final List<LostReportClaim> claims;
+  final Map<String, String> titles;
+}
+
+class MyClaimsPage extends StatefulWidget {
+  const MyClaimsPage({super.key});
+
+  @override
+  State<MyClaimsPage> createState() => _MyClaimsPageState();
+}
+
+class _MyClaimsPageState extends State<MyClaimsPage> {
+  late Future<_ClaimsView> _claims;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    final user = AuthService.currentUser;
+    if (user == null) {
+      _claims = Future.value(const _ClaimsView([], {}));
+      return;
+    }
+    _claims =
+        Future.wait(<Future<dynamic>>[
+          LostReportClaimRepository.claimsFor(user.id),
+          LostReportRepository.allListings(),
+        ]).then((values) {
+          final claims = values[0] as List<LostReportClaim>;
+          final reports = values[1] as List<LostReport>;
+          return _ClaimsView(claims, <String, String>{
+            for (final report in reports) report.id: report.title,
+          });
+        });
+  }
+
+  Future<void> _refresh() async {
+    _load();
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (AuthService.currentUser == null) {
+      return Scaffold(
+        backgroundColor: AppColors.canvas,
+        body: Center(
+          child: FilledButton.icon(
+            onPressed: () =>
+                Navigator.of(context)
+                    .pushNamedAndRemoveUntil('/login', (_) => false),
+            icon: const Icon(Icons.login),
+            label: const Text('Sign in to view your claims'),
+            style: AppStyle.primaryButton(),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      body: Column(
+        children: [
+          const CampusHeader(activeItem: 'My Claims'),
+          Expanded(
+            child: FutureBuilder<_ClaimsView>(
+              future: _claims,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Text('Could not load claims: ${snapshot.error}'),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final claims = snapshot.data!.claims;
+                final titles = snapshot.data!.titles;
+                return RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: ListView(
+                    padding: const EdgeInsets.all(24),
+                    children: [
+                      const Text(
+                        'My claims',
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Track the items you have asked to reclaim.',
+                        style: TextStyle(fontSize: 13, color: AppColors.muted),
+                      ),
+                      const SizedBox(height: 20),
+                      if (claims.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(32),
+                          decoration: AppStyle.card(),
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.app_registration_outlined,
+                                size: 42,
+                                color: AppColors.muted,
+                              ),
+                              const SizedBox(height: 12),
+                              const Text('You have not claimed any items yet.'),
+                              const SizedBox(height: 16),
+                              FilledButton.icon(
+                                onPressed: () =>
+                                    Navigator.of(context).pushNamed('/browse'),
+                                icon: const Icon(Icons.search),
+                                label: const Text('Browse items'),
+                                style: AppStyle.primaryButton(),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        for (final claim in claims) ...[
+                          _claimCard(claim, titles[claim.reportId]),
+                          const SizedBox(height: 12),
+                        ],
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _claimCard(LostReportClaim claim, String? title) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: AppStyle.card(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title ?? 'Report ${claim.reportId}',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+              ),
+              Chip(
+                label: Text(claim.status),
+                backgroundColor: claim.status == 'Approved'
+                    ? AppColors.successSoft
+                    : AppColors.primarySoft,
+                labelStyle: TextStyle(
+                  color: claim.status == 'Approved'
+                      ? AppColors.success
+                      : AppColors.primaryBright,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(claim.details, style: const TextStyle(color: AppColors.ink)),
+          const SizedBox(height: 10),
+          Text(
+            'Submitted ${formatReportDate(claim.createdAt)}',
+            style: const TextStyle(fontSize: 12, color: AppColors.muted),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class RoleManagementPage extends StatefulWidget {
@@ -2434,54 +2884,95 @@ class _RoleManagementPageState extends State<RoleManagementPage> {
     if (!AuthService.canManageRoles) return const AccessDeniedPage();
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(title: const Text('Manage user roles')),
-      body: FutureBuilder<List<UserRecord>>(
-        future: _users,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            if (snapshot.error is AccessDeniedException) {
-              return const AccessDeniedPage();
-            }
-            return Center(
-              child: Text('Could not load users: ${snapshot.error}'),
-            );
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final users = snapshot.data!;
-          if (users.isEmpty) {
-            return const Center(child: Text('No registered users.'));
-          }
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: users.length,
-            itemBuilder: (context, index) {
-              final user = users[index];
-              return Card(
-                child: ListTile(
-                  leading: CircleAvatar(
-                    child: Text(
-                      user.name.isEmpty ? '?' : user.name[0].toUpperCase(),
-                    ),
-                  ),
-                  title: Text(user.name),
-                  subtitle: Text(user.email),
-                  trailing: DropdownButton<UserRole>(
-                    value: user.role,
-                    onChanged: (role) {
-                      if (role != null) _updateRole(user.id, role);
-                    },
-                    items: [
-                      for (final role in UserRole.values)
-                        DropdownMenuItem(value: role, child: Text(role.label)),
-                    ],
-                  ),
-                ),
-              );
-            },
-          );
-        },
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.xl,
+              AppSpace.xl,
+              AppSpace.xl,
+              AppSpace.md,
+            ),
+            color: AppColors.surface,
+            child: const AppPageHeader(
+              eyebrow: 'ADMINISTRATION',
+              title: 'Manage user roles',
+              subtitle:
+                  'Assign access levels for every registered campus account.',
+            ),
+          ),
+          Expanded(
+            child: FutureBuilder<List<UserRecord>>(
+              future: _users,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  if (snapshot.error is AccessDeniedException) {
+                    return const AccessDeniedPage();
+                  }
+                  return Center(
+                    child: Text('Could not load users: ${snapshot.error}'),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final users = snapshot.data!;
+                if (users.isEmpty) {
+                  return const Center(child: Text('No registered users.'));
+                }
+                return ListView.builder(
+                  padding: const EdgeInsets.all(AppSpace.xl),
+                  itemCount: users.length,
+                  itemBuilder: (context, index) {
+                    final user = users[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpace.md),
+                      child: Container(
+                        decoration: AppStyle.card(elevated: false),
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: AppSpace.lg,
+                            vertical: AppSpace.sm,
+                          ),
+                          leading: CircleAvatar(
+                            backgroundColor: AppColors.primarySoft,
+                            foregroundColor: AppColors.primary,
+                            child: Text(
+                              user.name.isEmpty
+                                  ? '?'
+                                  : user.name[0].toUpperCase(),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          title: Text(user.name, style: AppText.title),
+                          subtitle: Text(user.email, style: AppText.muted),
+                          trailing: DropdownButton<UserRole>(
+                            value: user.role,
+                            onChanged: (role) {
+                              if (role != null) _updateRole(user.id, role);
+                            },
+                            items: [
+                              for (final role in UserRole.values)
+                                DropdownMenuItem(
+                                  value: role,
+                                  child: Text(role.label),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2535,7 +3026,7 @@ class _MyReportsPageState extends State<MyReportsPage> {
   Widget build(BuildContext context) {
     if (AuthService.currentUser == null || LostReportSession.email == null) {
       return Scaffold(
-        backgroundColor: _canvas,
+        backgroundColor: AppColors.canvas,
         body: Column(
           children: [
             const CampusHeader(activeItem: 'My Claims'),
@@ -2548,12 +3039,13 @@ class _MyReportsPageState extends State<MyReportsPage> {
     }
 
     return Scaffold(
-      backgroundColor: _canvas,
+      backgroundColor: AppColors.canvas,
       body: Column(
         children: [
           CampusHeader(
-            activeItem: 'My Claims',
+            activeItem: 'My Reports',
             onPostLostItem: () async {
+              final messenger = ScaffoldMessenger.of(context);
               final submittedReport = await Navigator.push<LostReport>(
                 context,
                 MaterialPageRoute<LostReport>(
@@ -2562,15 +3054,19 @@ class _MyReportsPageState extends State<MyReportsPage> {
               );
               if (!mounted) return;
               await _refreshReports();
+              if (!mounted) return;
               if (submittedReport != null) {
                 setState(() => _showSuccessConfirmation = true);
-                ScaffoldMessenger.of(context).showSnackBar(
+                messenger.showSnackBar(
                   const SnackBar(
                     content: Text('Lost report submitted successfully.'),
                   ),
                 );
               }
             },
+            onBrowseItems: () => Navigator.of(context).pushNamed('/browse'),
+            onSearch: (query) =>
+                Navigator.of(context).pushNamed('/search', arguments: query),
           ),
           Expanded(
             child: FutureBuilder<List<LostReport>>(
@@ -2593,18 +3089,50 @@ class _MyReportsPageState extends State<MyReportsPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(
-                            'My reports',
-                            style: TextStyle(
-                              fontSize: 26,
-                              fontWeight: FontWeight.w700,
-                              color: _ink,
-                            ),
+                          AppPageHeader(
+                            eyebrow: 'OVERVIEW',
+                            title: 'My reports',
+                            subtitle: 'Track every item you have reported and its current status.',
+                            actions: [
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    Navigator.of(context).pushNamed('/browse'),
+                                icon: const Icon(
+                                  Icons.grid_view_outlined,
+                                  size: 17,
+                                ),
+                                label: const Text('Browse items'),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Track every lost item you have reported.',
-                            style: TextStyle(fontSize: 13, color: _muted),
+                          const SizedBox(height: AppSpace.xl),
+                          Wrap(
+                            spacing: AppSpace.md,
+                            runSpacing: AppSpace.md,
+                            children: [
+                              AppStatCard(
+                                label: 'Total reports',
+                                value: '${reports.length}',
+                                icon: Icons.description_outlined,
+                                color: AppColors.primaryBright,
+                              ),
+                              AppStatCard(
+                                label: 'Open',
+                                value:
+                                    '${reports.where((r) => r.status == 'Open').length}',
+                                icon: Icons.pending_actions_outlined,
+                                color: AppColors.warning,
+                                background: AppColors.warningSoft,
+                              ),
+                              AppStatCard(
+                                label: 'Resolved',
+                                value:
+                                    '${reports.where((r) => r.status == 'Resolved').length}',
+                                icon: Icons.check_circle_outline,
+                                color: AppColors.success,
+                                background: AppColors.successSoft,
+                              ),
+                            ],
                           ),
                           if (_showSuccessConfirmation) ...[
                             const SizedBox(height: 16),
@@ -2650,12 +3178,9 @@ class _MyReportsPageState extends State<MyReportsPage> {
                               children: [
                                 if (AuthService.canReview)
                                   OutlinedButton.icon(
-                                    onPressed: () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => const StaffReviewPage(),
-                                      ),
-                                    ),
+                                    onPressed: () =>
+                                        Navigator.of(context)
+                                            .pushNamed('/staff'),
                                     icon: const Icon(Icons.fact_check_outlined),
                                     label: const Text(
                                       'Review reports & claims',
@@ -2663,13 +3188,9 @@ class _MyReportsPageState extends State<MyReportsPage> {
                                   ),
                                 if (AuthService.canManageRoles)
                                   OutlinedButton.icon(
-                                    onPressed: () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute<void>(
-                                        builder: (_) =>
-                                            const RoleManagementPage(),
-                                      ),
-                                    ),
+                                    onPressed: () =>
+                                        Navigator.of(context)
+                                            .pushNamed('/roles'),
                                     icon: const Icon(
                                       Icons.manage_accounts_outlined,
                                     ),
@@ -2680,11 +3201,25 @@ class _MyReportsPageState extends State<MyReportsPage> {
                           ],
                           const SizedBox(height: 20),
                           if (reports.isEmpty)
-                            _emptyCard()
+                            const AppEmptyState(
+                              icon: Icons.inventory_2_outlined,
+                              title: 'You have no reports yet.',
+                              message: 'Report a lost item to start tracking it here.',
+                            )
                           else
                             for (final report in reports) ...[
-                              _reportCard(report),
-                              const SizedBox(height: 12),
+                              AppListingCard(
+                                title: report.title,
+                                description: report.description,
+                                category: report.category,
+                                location: report.location,
+                                dateLabel: formatReportDate(report.dateLost),
+                                typeLabel: report.typeLabel,
+                                status: report.status,
+                                isFound: report.isFound,
+                                photoBytes: report.photoBytes,
+                              ),
+                              const SizedBox(height: AppSpace.md),
                             ],
                         ],
                       ),
@@ -2694,103 +3229,6 @@ class _MyReportsPageState extends State<MyReportsPage> {
               },
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _emptyCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
-      ),
-      child: const Center(child: Text('You have no reports yet.')),
-    );
-  }
-
-  Widget _reportCard(LostReport report) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(
-            color: Color(0x0A111827),
-            blurRadius: 12,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  report.title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: _ink,
-                  ),
-                ),
-              ),
-              Chip(
-                label: Text(report.status),
-                backgroundColor: _lightBlue,
-                labelStyle: const TextStyle(
-                  color: _blue,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 20,
-            runSpacing: 6,
-            children: [
-              Text(
-                'Category: ${report.category}',
-                style: const TextStyle(fontSize: 12, color: _muted),
-              ),
-              Text(
-                'Date lost: ${formatReportDate(report.dateLost)}',
-                style: const TextStyle(fontSize: 12, color: _muted),
-              ),
-              Text(
-                'Location: ${report.location}',
-                style: const TextStyle(fontSize: 12, color: _muted),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            report.description,
-            style: const TextStyle(fontSize: 13, color: _ink),
-          ),
-          if (report.photoBytes != null) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: const [
-                Icon(Icons.photo_camera, size: 16, color: _blue),
-                SizedBox(width: 6),
-                Text(
-                  'Photo attached',
-                  style: TextStyle(fontSize: 12, color: _blue),
-                ),
-              ],
-            ),
-          ],
         ],
       ),
     );

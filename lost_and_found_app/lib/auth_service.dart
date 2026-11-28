@@ -240,13 +240,21 @@ class AuthService {
     return admin;
   }
 
-  static Future<UserRecord?> login(String email, String password) async {
+  static Future<UserRecord?> login(
+    String email,
+    String password, {
+    bool rememberMe = true,
+  }) async {
     final normalizedEmail = email.trim().toLowerCase();
     final users = await _users();
     for (final user in users) {
       if (user.email == normalizedEmail &&
           _hash(password, user.passwordSalt) == user.passwordHash) {
-        await LocalStore.writeString(_sessionKey, user.id);
+        if (rememberMe) {
+          await LocalStore.writeString(_sessionKey, user.id);
+        } else {
+          await LocalStore.remove(_sessionKey);
+        }
         _currentUser = user;
         return user;
       }

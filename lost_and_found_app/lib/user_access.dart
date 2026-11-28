@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_style.dart';
 import 'auth_service.dart';
 import 'lost_report.dart';
 
@@ -20,6 +21,7 @@ class _LoginPageState extends State<LoginPage> {
   final _passwordCtrl = TextEditingController();
   bool _obscurePassword = true;
   bool _rememberMe = false;
+  bool _isLoading = false;
   String? _error;
 
   @override
@@ -30,9 +32,14 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate() || _isLoading) return;
+    setState(() => _isLoading = true);
     try {
-      final user = await AuthService.login(_emailCtrl.text, _passwordCtrl.text);
+      final user = await AuthService.login(
+        _emailCtrl.text,
+        _passwordCtrl.text,
+        rememberMe: _rememberMe,
+      );
       if (user == null) {
         final needsSetup = await AuthService.needsStaffPasswordSetup(
           _emailCtrl.text,
@@ -54,6 +61,8 @@ class _LoginPageState extends State<LoginPage> {
       );
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message.toString());
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -63,7 +72,7 @@ class _LoginPageState extends State<LoginPage> {
     final isWide = size.width >= 900;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F8FA),
+      backgroundColor: AppColors.canvas,
       body: isWide
           ? Row(
               children: [
@@ -75,6 +84,7 @@ class _LoginPageState extends State<LoginPage> {
                     emailCtrl: _emailCtrl,
                     passwordCtrl: _passwordCtrl,
                     error: _error,
+                    isLoading: _isLoading,
                     obscurePassword: _obscurePassword,
                     rememberMe: _rememberMe,
                     onObscureChanged: () =>
@@ -97,6 +107,7 @@ class _LoginPageState extends State<LoginPage> {
                       emailCtrl: _emailCtrl,
                       passwordCtrl: _passwordCtrl,
                       error: _error,
+                      isLoading: _isLoading,
                       obscurePassword: _obscurePassword,
                       rememberMe: _rememberMe,
                       onObscureChanged: () =>
@@ -121,33 +132,50 @@ class _WelcomePanel extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF122F5C), Color(0xFF1D4E89)],
+          colors: <Color>[AppColors.primaryDeep, AppColors.primary],
         ),
       ),
       child: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(64, 44, 64, 48),
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.xxl * 2,
+            AppSpace.xxl * 2,
+            AppSpace.xxl * 2,
+            AppSpace.xl * 2,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Container(
-                    width: 44,
-                    height: 44,
+                    width: 46,
+                    height: 46,
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      boxShadow: const <BoxShadow>[
+                        BoxShadow(
+                          color: Color(0x22000000),
+                          blurRadius: 12,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
                     ),
-                    child: const Icon(Icons.search, color: Color(0xFF1D4E89)),
+                    child: const Icon(
+                      Icons.search_rounded,
+                      color: AppColors.primary,
+                      size: 24,
+                    ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: AppSpace.md),
                   const Text(
                     'CampusFind',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 22,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
                     ),
                   ),
                 ],
@@ -159,10 +187,11 @@ class _WelcomePanel extends StatelessWidget {
                   color: Colors.white,
                   fontSize: 46,
                   height: 1.12,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -1.2,
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: AppSpace.lg + 2),
               const Text(
                 'Our campus community is here to help reunite items\nwith their owners.',
                 style: TextStyle(
@@ -171,10 +200,10 @@ class _WelcomePanel extends StatelessWidget {
                   height: 1.5,
                 ),
               ),
-              const SizedBox(height: 36),
+              const SizedBox(height: AppSpace.xxl + 4),
               Wrap(
-                spacing: 12,
-                runSpacing: 12,
+                spacing: AppSpace.md,
+                runSpacing: AppSpace.md,
                 children: const [
                   _FeatureChip(
                     icon: Icons.verified_outlined,
@@ -214,7 +243,7 @@ class _FeatureChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: const Color(0x1AFFFFFF),
-        borderRadius: BorderRadius.circular(30),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
         border: Border.all(color: const Color(0x33FFFFFF)),
       ),
       child: Row(
@@ -238,6 +267,7 @@ class _LoginFormPanel extends StatelessWidget {
     required this.emailCtrl,
     required this.passwordCtrl,
     required this.error,
+    required this.isLoading,
     required this.obscurePassword,
     required this.rememberMe,
     required this.onObscureChanged,
@@ -249,6 +279,7 @@ class _LoginFormPanel extends StatelessWidget {
   final TextEditingController emailCtrl;
   final TextEditingController passwordCtrl;
   final String? error;
+  final bool isLoading;
   final bool obscurePassword;
   final bool rememberMe;
   final VoidCallback onObscureChanged;
@@ -268,38 +299,21 @@ class _LoginFormPanel extends StatelessWidget {
             compact ? 22 : 44,
             compact ? 24 : 36,
           ),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: const Color(0xFFE7EAF0)),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x0D111827),
-                blurRadius: 24,
-                offset: Offset(0, 8),
-              ),
-            ],
-          ),
+          decoration: AppStyle.card(),
           child: Form(
             key: formKey,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Welcome back',
-                  style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 8),
+                const Text('Welcome back', style: AppText.heading),
+                const SizedBox(height: AppSpace.sm),
                 const Text(
                   'Sign in to continue to CampusFind',
-                  style: TextStyle(color: Color(0xFF6B7280), fontSize: 15),
+                  style: AppText.muted,
                 ),
-                const SizedBox(height: 32),
-                const Text(
-                  'Campus Email',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
+                const SizedBox(height: AppSpace.xl + 8),
+                const Text('Campus Email', style: AppText.label),
                 const SizedBox(height: 8),
                 TextFormField(
                   controller: emailCtrl,
@@ -319,10 +333,7 @@ class _LoginFormPanel extends StatelessWidget {
                   },
                 ),
                 const SizedBox(height: 20),
-                const Text(
-                  'Password',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
+                const Text('Password', style: AppText.label),
                 const SizedBox(height: 8),
                 TextFormField(
                   controller: passwordCtrl,
@@ -394,13 +405,13 @@ class _LoginFormPanel extends StatelessWidget {
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF1F2),
-                      borderRadius: BorderRadius.circular(8),
+                      color: AppColors.dangerSoft,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                       border: Border.all(color: const Color(0xFFFECDD3)),
                     ),
                     child: Text(
                       error!,
-                      style: const TextStyle(color: Color(0xFFBE123C)),
+                      style: const TextStyle(color: AppColors.danger),
                     ),
                   ),
                 ],
@@ -409,20 +420,24 @@ class _LoginFormPanel extends StatelessWidget {
                   width: double.infinity,
                   height: 50,
                   child: FilledButton(
-                    onPressed: onSubmit,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF1D4E89),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(9),
-                      ),
-                    ),
-                    child: const Text(
-                      'Sign in',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+                    onPressed: isLoading ? null : onSubmit,
+                    style: AppStyle.primaryButton(),
+                    child: isLoading
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            'Sign in',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                   ),
                 ),
                 const SizedBox(height: 18),
@@ -464,21 +479,24 @@ InputDecoration _authFieldDecoration({
 }) {
   return InputDecoration(
     hintText: hint,
-    prefixIcon: Icon(icon, size: 20, color: const Color(0xFF9CA3AF)),
+    prefixIcon: Icon(icon, size: 20, color: AppColors.muted),
     filled: true,
-    fillColor: const Color(0xFFFBFCFE),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+    fillColor: AppColors.surfaceAlt,
+    contentPadding: const EdgeInsets.symmetric(
+      horizontal: AppSpace.lg,
+      vertical: AppSpace.md + 2,
+    ),
     border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(9),
-      borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      borderSide: const BorderSide(color: AppColors.border),
     ),
     enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(9),
-      borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      borderSide: const BorderSide(color: AppColors.border),
     ),
     focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(9),
-      borderSide: const BorderSide(color: Color(0xFF1D4E89), width: 1.5),
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
     ),
   );
 }
@@ -501,6 +519,7 @@ class _RegisterPageState extends State<RegisterPage> {
   final _passwordCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
   String? _error;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -512,7 +531,8 @@ class _RegisterPageState extends State<RegisterPage> {
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate() || _isLoading) return;
+    setState(() => _isLoading = true);
     try {
       final error = await AuthService.register(
         _nameCtrl.text,
@@ -530,16 +550,18 @@ class _RegisterPageState extends State<RegisterPage> {
       Navigator.pop(context);
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message.toString());
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F8FA),
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: AppColors.surface,
         title: const Text('CampusFind'),
         centerTitle: false,
       ),
@@ -550,36 +572,19 @@ class _RegisterPageState extends State<RegisterPage> {
             constraints: const BoxConstraints(maxWidth: 520),
             child: Container(
               padding: const EdgeInsets.fromLTRB(36, 32, 36, 28),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0xFFE7EAF0)),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x0D111827),
-                    blurRadius: 24,
-                    offset: Offset(0, 8),
-                  ),
-                ],
-              ),
+              decoration: AppStyle.card(),
               child: Form(
                 key: _formKey,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Create your account',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
+                    const Text('Create your account', style: AppText.heading),
+                    const SizedBox(height: AppSpace.sm),
                     const Text(
                       'Students can register; preconfigured staff can set up their password here.',
-                      style: TextStyle(color: Color(0xFF6B7280)),
+                      style: AppText.muted,
                     ),
-                    const SizedBox(height: 26),
+                    const SizedBox(height: AppSpace.xl),
                     TextFormField(
                       controller: _nameCtrl,
                       textCapitalization: TextCapitalization.words,
@@ -615,7 +620,10 @@ class _RegisterPageState extends State<RegisterPage> {
                       const SizedBox(height: 8),
                       const Text(
                         'Staff access is assigned to this email. First-time users can create a password here.',
-                        style: TextStyle(color: Color(0xFF2563EB)),
+                        style: TextStyle(
+                          color: AppColors.primaryBright,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ],
                     const SizedBox(height: 14),
@@ -643,10 +651,19 @@ class _RegisterPageState extends State<RegisterPage> {
                           : null,
                     ),
                     if (_error != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        _error!,
-                        style: const TextStyle(color: Color(0xFFBE123C)),
+                      const SizedBox(height: AppSpace.md),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(AppSpace.md),
+                        decoration: BoxDecoration(
+                          color: AppColors.dangerSoft,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          border: Border.all(color: const Color(0xFFFECDD3)),
+                        ),
+                        child: Text(
+                          _error!,
+                          style: const TextStyle(color: AppColors.danger),
+                        ),
                       ),
                     ],
                     const SizedBox(height: 20),
@@ -654,20 +671,24 @@ class _RegisterPageState extends State<RegisterPage> {
                       width: double.infinity,
                       height: 50,
                       child: FilledButton(
-                        onPressed: _submit,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF1D4E89),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                        ),
-                        child: const Text(
-                          'Create account',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+                        onPressed: _isLoading ? null : _submit,
+                        style: AppStyle.primaryButton(),
+                        child: _isLoading
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Create account',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                       ),
                     ),
                     const SizedBox(height: 14),

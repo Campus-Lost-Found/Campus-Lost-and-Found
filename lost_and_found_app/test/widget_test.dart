@@ -12,7 +12,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 
 import 'package:lost_and_found_app/auth_service.dart';
 import 'package:lost_and_found_app/lost_report.dart';
-import 'package:lost_and_found_app/UserAccess.dart';
+import 'package:lost_and_found_app/user_access.dart';
 
 void main() {
   test(

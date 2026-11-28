@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'app_style.dart';
 
 const Color _blue = Color(0xFF2563EB);
 const Color _ink = Color(0xFF111827);
@@ -48,27 +50,31 @@ class _UploadPicPageState extends State<UploadPicPage> {
   String? _photoName;
 
   Future<void> _pickPhoto(ImageSource source) async {
-    final picked = await _picker.pickImage(source: source);
-    if (picked == null) return;
+    try {
+      final picked = await _picker.pickImage(source: source);
+      if (picked == null) return;
 
-    final bytes = await picked.readAsBytes();
-    final error = validateUploadedPhoto(picked.name, bytes.length);
-    if (error != null) {
-      _showMessage(error);
-      return;
+      final bytes = await picked.readAsBytes();
+      final error = validateUploadedPhoto(picked.name, bytes.length);
+      if (error != null) {
+        _showMessage(error);
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _photoBytes = bytes;
+        _photoName = picked.name;
+      });
+    } catch (error) {
+      _showMessage('Could not open the image: $error');
     }
-
-    setState(() {
-      _photoBytes = bytes;
-      _photoName = picked.name;
-    });
   }
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _upload() {
@@ -201,14 +207,7 @@ class _UploadPicPageState extends State<UploadPicPage> {
                   const SizedBox(height: 20),
                   FilledButton(
                     onPressed: _upload,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.black,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
+                    style: AppStyle.primaryButton(),
                     child: const Text('Upload picture'),
                   ),
                 ],

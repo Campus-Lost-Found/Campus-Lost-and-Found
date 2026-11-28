@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'UserAccess.dart';
+import 'app_style.dart';
 import 'auth_service.dart';
+import 'found_report.dart';
 import 'lost_report.dart';
+import 'search_page.dart';
+import 'user_access.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,15 +23,23 @@ class LostAndFoundApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Campus Lost and Found',
+      title: 'CampusFind · Lost and Found',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF1D4E89),
-        useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFFF7F8FA),
-        fontFamily: 'Roboto',
-      ),
-      home: isSignedIn ? const MyReportsPage() : const LoginPage(),
+      theme: AppTheme.data,
+      initialRoute: isSignedIn ? '/home' : '/login',
+      routes: <String, WidgetBuilder>{
+        '/login': (_) => const LoginPage(),
+        '/home': (_) => const MyReportsPage(),
+        '/browse': (_) => const BrowseItemsPage(),
+        '/report': (_) => const ReportLostPage(),
+        '/found': (_) => const CreateFoundReportScreen(),
+        '/claims': (_) => const MyClaimsPage(),
+        '/staff': (_) => const StaffReviewPage(),
+        '/roles': (_) => const RoleManagementPage(),
+        '/search': (context) => SearchPage(
+          query: (ModalRoute.of(context)?.settings.arguments as String?) ?? '',
+        ),
+      },
     );
   }
 }
