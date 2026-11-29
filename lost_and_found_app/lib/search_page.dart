@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app_style.dart';
-import 'claim_report.dart';
 import 'lost_report.dart';
 
 class SearchPage extends StatefulWidget {
@@ -25,10 +24,26 @@ class _SearchPageState extends State<SearchPage> {
     _controller = TextEditingController(text: widget.query);
     _keyword = widget.query.trim().toLowerCase();
     _reports = LostReportRepository.allListings();
+    LostReportRepository.revision.addListener(_handleReportsChanged);
+  }
+
+  void _handleReportsChanged() {
+    if (mounted) {
+      setState(() {
+        _reports = LostReportRepository.allListings();
+      });
+    }
+  }
+
+  Future<void> _refreshReports() async {
+    setState(() {
+      _reports = LostReportRepository.allListings();
+    });
   }
 
   @override
   void dispose() {
+    LostReportRepository.revision.removeListener(_handleReportsChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -48,112 +63,10 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void _openDetails(LostReport report) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppStyle.radius),
-        ),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.border,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      report.title,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.ink,
-                      ),
-                    ),
-                  ),
-                  AppStatusChip(
-                    label: report.typeLabel,
-                    color: report.isFound
-                        ? AppColors.success
-                        : AppColors.primary,
-                    background: report.isFound
-                        ? AppColors.successSoft
-                        : AppColors.primarySoft,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              if (report.photoBytes != null)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Image.memory(
-                    report.photoBytes!,
-                    height: 200,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-              if (report.photoBytes != null) const SizedBox(height: 16),
-              Text(
-                report.description,
-                style: const TextStyle(fontSize: 14, color: AppColors.ink),
-              ),
-              const SizedBox(height: 16),
-              _detailLine(Icons.category_outlined, report.category),
-              _detailLine(Icons.place_outlined, report.location),
-              _detailLine(
-                Icons.event_outlined,
-                '${report.typeLabel}: ${formatReportDate(report.dateLost)}',
-              ),
-              _detailLine(Icons.info_outline, 'Status: ${report.status}'),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    final claimed = await showClaimDialog(context, report);
-                    if (claimed != null && sheetContext.mounted) {
-                      Navigator.pop(sheetContext);
-                    }
-                  },
-                  icon: const Icon(Icons.app_registration_outlined),
-                  label: const Text('Claim this item'),
-                  style: AppStyle.primaryButton(),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _detailLine(IconData icon, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: AppColors.muted),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(value, style: const TextStyle(color: AppColors.ink)),
-          ),
-        ],
-      ),
+    showReportDetailSheet(
+      context,
+      report,
+      onChanged: _refreshReports,
     );
   }
 

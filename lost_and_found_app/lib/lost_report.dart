@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lost_and_found_app/upload_pic.dart';
 
@@ -138,6 +138,8 @@ class LostReportRepository {
   static const String _storageKey = 'campus_find_reports';
   static const String _auditKey = 'campus_find_report_audit';
 
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
   static Future<List<LostReport>> _reports() async {
     final records = await LocalStore.readRecords(_storageKey);
     return records.map(LostReport.fromJson).toList(growable: true);
@@ -148,6 +150,7 @@ class LostReportRepository {
       _storageKey,
       reports.map((report) => report.toJson()).toList(),
     );
+    revision.value++;
   }
 
   static Future<List<LostReportAuditRecord>> auditRecords() async {
@@ -233,14 +236,26 @@ class LostReportRepository {
     required String category,
     required DateTime dateLost,
     required String location,
+    Uint8List? photoBytes,
+    String? photoName,
+    bool clearPhoto = false,
   }) async {
-    AuthService.requireStaff();
+    final user = AuthService.currentUser;
+    if (user == null) throw const AccessDeniedException();
+
     final reports = await _reports();
     final index = reports.indexWhere((report) => report.id == reportId);
     if (index < 0) {
       throw ArgumentError.value(reportId, 'reportId', 'Report not found');
     }
     final report = reports[index];
+    final isStaff = user.role.canReview;
+    final isOwner = report.ownerId.isNotEmpty
+        ? report.ownerId == user.id
+        : report.ownerEmail.trim().toLowerCase() ==
+            user.email.trim().toLowerCase();
+    if (!isStaff && !isOwner) throw const AccessDeniedException();
+
     final edited = LostReport(
       id: report.id,
       ownerId: report.ownerId,
@@ -252,8 +267,8 @@ class LostReportRepository {
       location: location.trim(),
       status: report.status,
       createdAt: report.createdAt,
-      photoBytes: report.photoBytes,
-      photoName: report.photoName,
+      photoBytes: clearPhoto ? null : photoBytes ?? report.photoBytes,
+      photoName: clearPhoto ? null : photoName ?? report.photoName,
       type: report.type,
     );
     reports[index] = edited;
@@ -261,7 +276,9 @@ class LostReportRepository {
     await _recordAudit(
       reportId: reportId,
       action: 'Edited',
-      details: 'Report details updated by staff.',
+      details: isStaff
+          ? 'Report details updated by staff.'
+          : 'Report details updated by owner.',
     );
   }
 
@@ -412,6 +429,390 @@ String formatReportDate(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-'
     '${date.month.toString().padLeft(2, '0')}-'
     '${date.day.toString().padLeft(2, '0')}';
+
+bool isOwnReport(LostReport report) {
+  final user = AuthService.currentUser;
+  if (user == null) return false;
+  if (report.ownerId.isNotEmpty && report.ownerId == user.id) return true;
+  return report.ownerEmail.trim().isNotEmpty &&
+      report.ownerEmail.trim().toLowerCase() ==
+          user.email.trim().toLowerCase();
+}
+
+Future<bool> showEditReportDialog(
+  BuildContext context,
+  LostReport report,
+) async {
+  final titleController = TextEditingController(text: report.title);
+  final descriptionController = TextEditingController(
+    text: report.description,
+  );
+  final locationController = TextEditingController(text: report.location);
+  final formKey = GlobalKey<FormState>();
+  var category = lostReportCategories.contains(report.category)
+      ? report.category
+      : lostReportCategories.first;
+  var dateLost = report.dateLost;
+  Uint8List? photoBytes = report.photoBytes;
+  String? photoName = report.photoName;
+  var clearPhoto = false;
+  var errorMessage = '';
+
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      return StatefulBuilder(
+        builder: (builderContext, setState) {
+          Future<void> pickDate() async {
+            final picked = await showDatePicker(
+              context: builderContext,
+              initialDate: dateLost,
+              firstDate: DateTime(2020),
+              lastDate: DateTime.now(),
+              helpText: 'Select date lost',
+            );
+            if (picked != null) setState(() => dateLost = picked);
+          }
+
+          Future<void> pickPhoto() async {
+            final uploaded = await Navigator.of(builderContext)
+                .push<UploadedPhoto>(
+              MaterialPageRoute<UploadedPhoto>(
+                builder: (_) => const UploadPicPage(),
+              ),
+            );
+            if (uploaded == null) return;
+            setState(() {
+              photoBytes = uploaded.bytes;
+              photoName = uploaded.name;
+              clearPhoto = false;
+            });
+          }
+
+          Future<void> save() async {
+            if (!formKey.currentState!.validate()) return;
+            setState(() => errorMessage = '');
+            try {
+              await LostReportRepository.edit(
+                reportId: report.id,
+                title: titleController.text,
+                description: descriptionController.text,
+                category: category,
+                dateLost: dateLost,
+                location: locationController.text,
+                photoBytes: clearPhoto ? null : photoBytes,
+                photoName: clearPhoto ? null : photoName,
+                clearPhoto: clearPhoto,
+              );
+              if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+            } on StateError catch (error) {
+              setState(() => errorMessage = error.message);
+            } on AccessDeniedException {
+              setState(
+                () => errorMessage = 'You cannot edit this report.',
+              );
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Edit report'),
+            content: Form(
+              key: formKey,
+              child: SingleChildScrollView(
+                child: SizedBox(
+                  width: 420,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextFormField(
+                        key: const Key('owner_edit_title'),
+                        controller: titleController,
+                        decoration: AppStyle.field('Item headline'),
+                        validator: (value) =>
+                            (value == null || value.trim().isEmpty)
+                            ? 'Please enter an item title'
+                            : null,
+                      ),
+                      const SizedBox(height: AppSpace.md),
+                      DropdownButtonFormField<String>(
+                        initialValue: category,
+                        decoration: AppStyle.field('Category'),
+                        items: [
+                          for (final value in lostReportCategories)
+                            DropdownMenuItem<String>(
+                              value: value,
+                              child: Text(value),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) setState(() => category = value);
+                        },
+                      ),
+                      const SizedBox(height: AppSpace.md),
+                      TextFormField(
+                        key: const Key('owner_edit_location'),
+                        controller: locationController,
+                        decoration: AppStyle.field('Location'),
+                        validator: (value) =>
+                            (value == null || value.trim().isEmpty)
+                            ? 'Please enter a location'
+                            : null,
+                      ),
+                      const SizedBox(height: AppSpace.md),
+                      InkWell(
+                        onTap: pickDate,
+                        child: InputDecorator(
+                          decoration: AppStyle.field(
+                            'Date lost',
+                            suffixIcon: const Icon(Icons.calendar_today),
+                          ),
+                          child: Text(formatReportDate(dateLost)),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpace.md),
+                      TextFormField(
+                        key: const Key('owner_edit_description'),
+                        controller: descriptionController,
+                        maxLines: 4,
+                        decoration: AppStyle.field('Description'),
+                      ),
+                      const SizedBox(height: AppSpace.md),
+                      Container(
+                        key: const Key('owner_edit_photo'),
+                        padding: const EdgeInsets.all(AppSpace.md),
+                        decoration: AppStyle.card(
+                          color: AppColors.surfaceAlt,
+                          elevated: false,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text(
+                              'Photo',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            const SizedBox(height: AppSpace.sm),
+                            if (!clearPhoto && photoBytes != null) ...[
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: Image.memory(
+                                  photoBytes!,
+                                  height: 160,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpace.xs),
+                              Text(
+                                photoName ?? 'Current photo',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.muted,
+                                ),
+                              ),
+                            ] else
+                              Container(
+                                height: 120,
+                                decoration: BoxDecoration(
+                                  color: AppColors.surface,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppColors.border),
+                                ),
+                                child: const Center(
+                                  child: Icon(
+                                    Icons.image_outlined,
+                                    color: AppColors.muted,
+                                    size: 36,
+                                  ),
+                                ),
+                              ),
+                            const SizedBox(height: AppSpace.sm),
+                            Wrap(
+                              spacing: AppSpace.sm,
+                              children: [
+                                TextButton.icon(
+                                  key: const Key('owner_edit_photo_replace'),
+                                  onPressed: pickPhoto,
+                                  icon: const Icon(Icons.image_outlined, size: 18),
+                                  label: Text(
+                                    !clearPhoto && photoBytes != null
+                                        ? 'Replace photo'
+                                        : 'Add photo',
+                                  ),
+                                ),
+                                if (!clearPhoto && photoBytes != null)
+                                  TextButton.icon(
+                                    key: const Key('owner_edit_photo_remove'),
+                                    onPressed: () => setState(() {
+                                      photoBytes = null;
+                                      photoName = null;
+                                      clearPhoto = true;
+                                    }),
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Remove photo'),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (errorMessage.isNotEmpty) ...[
+                        const SizedBox(height: AppSpace.md),
+                        Text(
+                          errorMessage,
+                          style: const TextStyle(color: AppColors.danger),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton.icon(
+                key: const Key('owner_edit_save'),
+                onPressed: save,
+                icon: const Icon(Icons.save_outlined, size: 16),
+                label: const Text('Save changes'),
+                style: AppStyle.primaryButton(),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+
+  titleController.dispose();
+  descriptionController.dispose();
+  locationController.dispose();
+  return saved ?? false;
+}
+
+Future<void> showReportDetailSheet(
+  BuildContext context,
+  LostReport report, {
+  VoidCallback? onChanged,
+}) async {
+  final isOwner = isOwnReport(report);
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      return SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(report.title, style: AppText.heading),
+                  ),
+                  AppStatusChip(
+                    label: report.status,
+                    color: report.status == 'Resolved'
+                        ? AppColors.success
+                        : AppColors.primary,
+                    background: report.status == 'Resolved'
+                        ? AppColors.successSoft
+                        : AppColors.primarySoft,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (report.photoBytes != null)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.memory(
+                    report.photoBytes!,
+                    height: 200,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              if (report.photoBytes != null) const SizedBox(height: 16),
+              Text(report.description, style: AppText.body),
+              const SizedBox(height: 16),
+              _sheetDetailLine(Icons.category_outlined, report.category),
+              _sheetDetailLine(Icons.place_outlined, report.location),
+              _sheetDetailLine(
+                Icons.event_outlined,
+                '${report.typeLabel}: ${formatReportDate(report.dateLost)}',
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  key: const Key('report_detail_action'),
+                  onPressed: () async {
+                    if (isOwner) {
+                      final updated = await showEditReportDialog(
+                        sheetContext,
+                        report,
+                      );
+                      if (updated && sheetContext.mounted) {
+                        Navigator.pop(sheetContext);
+                        onChanged?.call();
+                      }
+                      return;
+                    }
+                    final claimed = await showClaimDialog(sheetContext, report);
+                    if (claimed != null && sheetContext.mounted) {
+                      Navigator.pop(sheetContext);
+                    }
+                  },
+                  icon: Icon(
+                    isOwner ? Icons.edit_outlined : Icons.app_registration_outlined,
+                  ),
+                  label: Text(isOwner ? 'Edit report' : 'Claim this item'),
+                  style: AppStyle.primaryButton(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+Widget _sheetDetailLine(IconData icon, String value) {
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(
+      children: [
+        Icon(icon, size: 18, color: AppColors.muted),
+        const SizedBox(width: 10),
+        Expanded(child: Text(value, style: AppText.body)),
+      ],
+    ),
+  );
+}
 
 InputDecoration _fieldDecoration(
   String label, {
@@ -1782,7 +2183,11 @@ class _StaffReviewPageState extends State<StaffReviewPage> {
   Future<void> _updateReport(String id, String status) async {
     try {
       await LostReportRepository.review(id, status);
-      if (mounted) setState(() => _queues = _loadQueues());
+      if (mounted) {
+        setState(() {
+          _queues = _loadQueues();
+        });
+      }
     } on StateError catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1883,7 +2288,11 @@ class _StaffReviewPageState extends State<StaffReviewPage> {
         dateLost: report.dateLost,
         location: editedLocation,
       );
-      if (mounted) setState(() => _queues = _loadQueues());
+      if (mounted) {
+        setState(() {
+          _queues = _loadQueues();
+        });
+      }
     } on StateError catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1940,7 +2349,9 @@ class _StaffReviewPageState extends State<StaffReviewPage> {
     try {
       await LostReportRepository.remove(reportId: report.id, reason: reason);
       if (mounted) {
-        setState(() => _queues = _loadQueues());
+        setState(() {
+        _queues = _loadQueues();
+      });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Report removed and recorded.')),
         );
@@ -1962,7 +2373,11 @@ class _StaffReviewPageState extends State<StaffReviewPage> {
   Future<void> _updateClaim(String id, String status) async {
     try {
       await LostReportClaimRepository.review(id, status);
-      if (mounted) setState(() => _queues = _loadQueues());
+      if (mounted) {
+        setState(() {
+          _queues = _loadQueues();
+        });
+      }
     } on StateError catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2145,10 +2560,56 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
   void initState() {
     super.initState();
     _listings = LostReportRepository.allListings();
+    LostReportRepository.revision.addListener(_handleReportsChanged);
+  }
+
+  void _handleReportsChanged() {
+    if (mounted) {
+      setState(() {
+        _listings = LostReportRepository.allListings();
+      });
+    }
+  }
+
+  Future<void> _refreshListings() async {
+    setState(() {
+      _listings = LostReportRepository.allListings();
+    });
+  }
+
+  Widget _listingCard(BuildContext context, LostReport report) {
+    final isOwner = isOwnReport(report);
+    return AppListingCard(
+      title: report.title,
+      description: report.description,
+      category: report.category,
+      location: report.location,
+      dateLabel: formatReportDate(report.dateLost),
+      typeLabel: report.typeLabel,
+      status: report.status,
+      isFound: report.isFound,
+      photoBytes: report.photoBytes,
+      actionLabel: isOwner ? 'View details' : 'Claim item',
+      onAction: isOwner
+          ? () => showReportDetailSheet(
+              context,
+              report,
+              onChanged: _refreshListings,
+            )
+          : () => showClaimDialog(context, report),
+      onTap: isOwner
+          ? () => showReportDetailSheet(
+              context,
+              report,
+              onChanged: _refreshListings,
+            )
+          : () => showClaimDialog(context, report),
+    );
   }
 
   @override
   void dispose() {
+    LostReportRepository.revision.removeListener(_handleReportsChanged);
     _searchController.dispose();
     _locationController.dispose();
     _dateController.dispose();
@@ -2420,21 +2881,7 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
                             )
                           else
                             for (final report in listings) ...[
-                              AppListingCard(
-                                title: report.title,
-                                description: report.description,
-                                category: report.category,
-                                location: report.location,
-                                dateLabel: formatReportDate(report.dateLost),
-                                typeLabel: report.typeLabel,
-                                status: report.status,
-                                isFound: report.isFound,
-                                photoBytes: report.photoBytes,
-                                actionLabel: 'Claim item',
-                                onAction: () =>
-                                    showClaimDialog(context, report),
-                                onTap: () => showClaimDialog(context, report),
-                              ),
+                              _listingCard(context, report),
                               const SizedBox(height: AppSpace.md),
                             ],
                         ],
@@ -2626,6 +3073,22 @@ class _MyReportsPageState extends State<MyReportsPage> {
     _showSuccessConfirmation = widget.newReport != null;
     final user = AuthService.currentUser;
     _reports = _loadReports(user?.id);
+    LostReportRepository.revision.addListener(_handleReportsChanged);
+  }
+
+  void _handleReportsChanged() {
+    final user = AuthService.currentUser;
+    if (mounted) {
+      setState(() {
+        _reports = _loadReports(user?.id);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    LostReportRepository.revision.removeListener(_handleReportsChanged);
+    super.dispose();
   }
 
   Future<List<LostReport>> _loadReports(String? ownerId) async {

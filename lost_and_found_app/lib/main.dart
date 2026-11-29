@@ -2,11 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_style.dart';
 import 'auth_service.dart';
-import 'claim_report.dart';
 import 'found_report.dart';
 import 'lost_report.dart';
 import 'profile_page.dart';
 import 'search_page.dart';
+import 'track_claim.dart';
 import 'user_access.dart';
 
 Future<void> main() async {
@@ -51,7 +51,7 @@ class LostAndFoundApp extends StatelessWidget {
         '/browse': (_) => const BrowseItemsPage(),
         '/report': (_) => const ReportLostPage(),
         '/found': (_) => const CreateFoundReportScreen(),
-        '/claims': (_) => const MyClaimsPage(),
+        '/claims': (_) => const TrackClaimPage(),
         '/profile': (_) => const ProfilePage(),
         '/staff': (_) => const StaffReviewPage(),
         '/roles': (_) => const RoleManagementPage(),

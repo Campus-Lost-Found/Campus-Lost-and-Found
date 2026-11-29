@@ -5,6 +5,8 @@
 // gestures. You can also use WidgetTester to find child widgets in the widget
 // tree, read text, and verify that the values of widget properties are correct.
 
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -624,5 +626,153 @@ void main() {
 
     expect(AuthService.currentUser?.name, 'Updated Student');
     expect(find.text('Profile updated successfully.'), findsOneWidget);
+  });
+
+  test('Report owners can edit their reports but cannot edit others', () async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    const owner = UserRecord(
+      id: 'owner-uid',
+      name: 'Owner',
+      email: 'owner@gmail.com',
+      passwordSalt: '',
+      passwordHash: '',
+      role: UserRole.student,
+    );
+    AuthService.setCurrentUserForTesting(owner);
+    addTearDown(() => AuthService.setCurrentUserForTesting(null));
+
+    final report = await LostReportRepository.add(
+      title: 'Blue backpack',
+      description: 'Blue backpack with a key ring.',
+      category: 'Backpack',
+      dateLost: DateTime(2026, 1, 2),
+      location: 'Library',
+    );
+
+    await LostReportRepository.edit(
+      reportId: report.id,
+      title: 'Updated backpack',
+      description: 'Updated description',
+      category: 'Backpack',
+      dateLost: DateTime(2026, 1, 2),
+      location: 'Main Library',
+    );
+    final edited = (await LostReportRepository.reportsFor(owner.id)).single;
+    expect(edited.title, 'Updated backpack');
+    expect(edited.location, 'Main Library');
+
+    AuthService.setCurrentUserForTesting(
+      const UserRecord(
+        id: 'other-uid',
+        name: 'Other Student',
+        email: 'other@gmail.com',
+        passwordSalt: '',
+        passwordHash: '',
+        role: UserRole.student,
+      ),
+    );
+    await expectLater(
+      LostReportRepository.edit(
+        reportId: report.id,
+        title: 'Stolen edit',
+        description: 'Should fail',
+        category: 'Backpack',
+        dateLost: DateTime(2026, 1, 2),
+        location: 'Cafe',
+      ),
+      throwsA(isA<AccessDeniedException>()),
+    );
+  });
+
+  testWidgets('Browse reflects newly reported items without a manual refresh',
+      (tester) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    const owner = UserRecord(
+      id: 'live-owner-uid',
+      name: 'Live Owner',
+      email: 'live-owner@gmail.com',
+      passwordSalt: '',
+      passwordHash: '',
+      role: UserRole.student,
+    );
+    AuthService.setCurrentUserForTesting(owner);
+    LostReportSession.signIn(owner.email);
+    addTearDown(() {
+      AuthService.setCurrentUserForTesting(null);
+      LostReportSession.signOut();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: BrowseItemsPage()));
+    await tester.pumpAndSettle();
+    expect(find.text('Live backpack'), findsNothing);
+
+    await LostReportRepository.add(
+      title: 'Live backpack',
+      description: 'Reported while Browse is open.',
+      category: 'Backpack',
+      dateLost: DateTime(2026, 1, 3),
+      location: 'Library',
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Live backpack'), findsOneWidget);
+  });
+
+  test('Report edits can replace or clear photos and notify listeners',
+      () async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    const owner = UserRecord(
+      id: 'photo-owner-uid',
+      name: 'Photo Owner',
+      email: 'photo-owner@gmail.com',
+      passwordSalt: '',
+      passwordHash: '',
+      role: UserRole.student,
+    );
+    AuthService.setCurrentUserForTesting(owner);
+    addTearDown(() => AuthService.setCurrentUserForTesting(null));
+
+    final initialRevision = LostReportRepository.revision.value;
+    final report = await LostReportRepository.add(
+      title: 'Photo report',
+      description: 'Report with a photo.',
+      category: 'Electronics',
+      dateLost: DateTime(2026, 1, 4),
+      location: 'Lab',
+      photoBytes: Uint8List.fromList(<int>[1, 2, 3]),
+      photoName: 'before.png',
+    );
+    final replacement = Uint8List.fromList(<int>[4, 5, 6]);
+
+    await LostReportRepository.edit(
+      reportId: report.id,
+      title: 'Photo report',
+      description: 'Report with a replaced photo.',
+      category: 'Electronics',
+      dateLost: DateTime(2026, 1, 4),
+      location: 'Lab',
+      photoBytes: replacement,
+      photoName: 'after.png',
+    );
+    final edited = (await LostReportRepository.reportsFor(owner.id)).single;
+    expect(edited.photoBytes, replacement);
+    expect(edited.photoName, 'after.png');
+
+    await LostReportRepository.edit(
+      reportId: report.id,
+      title: 'Photo report',
+      description: 'Report with no photo.',
+      category: 'Electronics',
+      dateLost: DateTime(2026, 1, 4),
+      location: 'Lab',
+      clearPhoto: true,
+    );
+    final cleared = (await LostReportRepository.reportsFor(owner.id)).single;
+    expect(cleared.photoBytes, isNull);
+    expect(cleared.photoName, isNull);
+    expect(LostReportRepository.revision.value, initialRevision + 3);
   });
 }
