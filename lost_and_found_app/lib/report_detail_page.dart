@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_style.dart';
 import 'auth_service.dart';
+import 'claim_report.dart';
 import 'lost_report.dart';
 
 Future<void> openReportDetail(
@@ -40,6 +41,13 @@ class ReportDetailPage extends StatelessWidget {
     _ => AppColors.primarySoft,
   };
 
+  Future<void> _handleClaimTap(BuildContext context) async {
+    final claim = await showClaimDialog(context, report);
+    if (claim != null) {
+      onClaim?.call();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -59,7 +67,7 @@ class ReportDetailPage extends StatelessWidget {
                 _descriptionCard(),
                 const SizedBox(height: AppSpace.lg),
                 _detailsCard(),
-                ..._actions(),
+                ..._actions(context),
               ],
             ),
           ),
@@ -193,7 +201,7 @@ class ReportDetailPage extends StatelessWidget {
     );
   }
 
-  List<Widget> _actions() {
+  List<Widget> _actions(BuildContext context) {
     if (_isOwner) {
       return <Widget>[
         const SizedBox(height: AppSpace.lg),
@@ -215,11 +223,11 @@ class ReportDetailPage extends StatelessWidget {
         ),
       ];
     }
-    if (onClaim == null) return const <Widget>[];
+
     return <Widget>[
       const SizedBox(height: AppSpace.lg),
       FilledButton.icon(
-        onPressed: _canClaim ? onClaim : null,
+        onPressed: _canClaim ? () => _handleClaimTap(context) : null,
         icon: const Icon(Icons.app_registration_outlined),
         label: Text(_canClaim ? 'Claim this item' : 'No longer claimable'),
         style: AppStyle.primaryButton(),
