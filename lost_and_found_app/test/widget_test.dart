@@ -775,4 +775,105 @@ void main() {
     expect(cleared.photoName, isNull);
     expect(LostReportRepository.revision.value, initialRevision + 3);
   });
+
+  test('Only the owner can close a report and closed reports leave listings',
+      () async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    const owner = UserRecord(
+      id: 'close-owner-uid',
+      name: 'Close Owner',
+      email: 'close-owner@gmail.com',
+      passwordSalt: '',
+      passwordHash: '',
+      role: UserRole.student,
+    );
+    AuthService.setCurrentUserForTesting(owner);
+    addTearDown(() => AuthService.setCurrentUserForTesting(null));
+
+    final report = await LostReportRepository.add(
+      title: 'Closed backpack',
+      description: 'No longer available.',
+      category: 'Backpack',
+      dateLost: DateTime(2026, 1, 5),
+      location: 'Library',
+    );
+
+    AuthService.setCurrentUserForTesting(
+      const UserRecord(
+        id: 'close-other-uid',
+        name: 'Other Student',
+        email: 'close-other@gmail.com',
+        passwordSalt: '',
+        passwordHash: '',
+        role: UserRole.student,
+      ),
+    );
+    await expectLater(
+      LostReportRepository.closeOwnReport(reportId: report.id),
+      throwsA(isA<AccessDeniedException>()),
+    );
+
+    AuthService.setCurrentUserForTesting(owner);
+    await LostReportRepository.closeOwnReport(reportId: report.id);
+
+    final owned = (await LostReportRepository.reportsFor(owner.id)).single;
+    expect(owned.status, LostReportRepository.closedStatus);
+    expect(
+      (await LostReportRepository.allListings())
+          .where((item) => item.id == report.id),
+      isEmpty,
+    );
+    expect(
+      (await LostReportRepository.allListings(includeClosed: true))
+          .where((item) => item.id == report.id),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('Owner can close a report from manage report details',
+      (tester) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    const owner = UserRecord(
+      id: 'manage-owner-uid',
+      name: 'Manage Owner',
+      email: 'manage-owner@gmail.com',
+      passwordSalt: '',
+      passwordHash: '',
+      role: UserRole.student,
+    );
+    AuthService.setCurrentUserForTesting(owner);
+    LostReportSession.signIn(owner.email);
+    addTearDown(() {
+      AuthService.setCurrentUserForTesting(null);
+      LostReportSession.signOut();
+    });
+
+    final report = await LostReportRepository.add(
+      title: 'Manageable backpack',
+      description: 'Ready to be closed.',
+      category: 'Backpack',
+      dateLost: DateTime(2026, 1, 6),
+      location: 'Library',
+    );
+
+    await tester.pumpWidget(const MaterialApp(home: MyReportsPage()));
+    await tester.pumpAndSettle();
+
+    final viewDetails = find.text('View details');
+    await tester.ensureVisible(viewDetails);
+    await tester.tap(viewDetails);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('manage_close_report')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('manage_close_report')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('close_report_confirm')));
+    await tester.pumpAndSettle();
+
+    final updated = (await LostReportRepository.reportsFor(owner.id))
+        .firstWhere((item) => item.id == report.id);
+    expect(updated.status, LostReportRepository.closedStatus);
+  });
 }

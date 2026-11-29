@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_style.dart';
 import 'lost_report.dart';
+import 'manage_report.dart';
 
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key, this.query = ''});
