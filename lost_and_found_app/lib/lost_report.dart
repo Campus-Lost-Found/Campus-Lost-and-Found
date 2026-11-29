@@ -8,6 +8,7 @@ import 'app_style.dart';
 import 'auth_service.dart';
 import 'claim_report.dart';
 import 'local_store.dart';
+import 'report_detail_page.dart';
 
 const Color _blue = Color(0xFF2563EB);
 const Color _lightBlue = Color(0xFFEFF6FF);
@@ -486,6 +487,7 @@ class _CampusHeaderState extends State<CampusHeader> {
       '/claims',
       Icons.assignment_turned_in_outlined,
     ),
+    const _HeaderLink('My Reports', '/home', Icons.description_outlined),
     if (AuthService.canReview)
       const _HeaderLink(
         'Staff Review',
@@ -502,6 +504,10 @@ class _CampusHeaderState extends State<CampusHeader> {
 
   void _openLink(_HeaderLink link) {
     if (link.label == widget.activeItem) return;
+    if (link.route == '/home') {
+      Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
+      return;
+    }
     if (link.label == 'Browse Items' && widget.onBrowseItems != null) {
       widget.onBrowseItems!();
       return;
@@ -553,13 +559,17 @@ class _CampusHeaderState extends State<CampusHeader> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          if (constraints.maxWidth >= 1100) {
-            return Row(
+          if (constraints.maxWidth >= 1400) {
+                     return Row(
               children: [
                 _brand(),
                 const SizedBox(width: 20),
-                ..._menuItems(),
-                const Spacer(),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(children: _menuItems()),
+                  ),
+                ),
                 SizedBox(width: 210, child: _searchField()),
                 const SizedBox(width: 8),
                 _notifications(context),
@@ -603,6 +613,14 @@ class _CampusHeaderState extends State<CampusHeader> {
   }
 
   Widget _brand() {
+    return InkWell(
+      onTap: () => Navigator.of(context)
+          .pushNamedAndRemoveUntil('/home', (_) => false),
+      child: _brandContent(),
+    );
+  }
+
+  Widget _brandContent() {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -845,7 +863,7 @@ class _CampusHeaderState extends State<CampusHeader> {
     );
   }
 
-  bool get compactMode => MediaQuery.sizeOf(context).width < 1100;
+  bool get compactMode => MediaQuery.sizeOf(context).width < 1400;
 }
 
 class ReportLostPage extends StatefulWidget {
@@ -2430,10 +2448,19 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
                                 status: report.status,
                                 isFound: report.isFound,
                                 photoBytes: report.photoBytes,
-                                actionLabel: 'Claim item',
-                                onAction: () =>
-                                    showClaimDialog(context, report),
-                                onTap: () => showClaimDialog(context, report),
+                                actionLabel: 'View details',
+                                onAction: () => openReportDetail(
+                                  context,
+                                  report,
+                                  onClaim: () =>
+                                      showClaimDialog(context, report),
+                                ),
+                                onTap: () => openReportDetail(
+                                  context,
+                                  report,
+                                  onClaim: () =>
+                                      showClaimDialog(context, report),
+                                ),
                               ),
                               const SizedBox(height: AppSpace.md),
                             ],
@@ -2847,6 +2874,10 @@ class _MyReportsPageState extends State<MyReportsPage> {
                                 status: report.status,
                                 isFound: report.isFound,
                                 photoBytes: report.photoBytes,
+                                actionLabel: 'View details',
+                                onAction: () =>
+                                    openReportDetail(context, report),
+                                onTap: () => openReportDetail(context, report),
                               ),
                               const SizedBox(height: AppSpace.md),
                             ],
