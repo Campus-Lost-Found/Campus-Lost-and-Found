@@ -204,6 +204,48 @@ class LostReportRepository {
         createdAt: now.subtract(const Duration(days: 4)),
         type: 'found',
       ),
+      LostReport(
+        id: 'demo-report-found-water-bottle',
+        ownerId: '',
+        ownerEmail: 'demo@cadt.edu.kh',
+        title: 'Stainless steel water bottle',
+        description:
+            'Silver bottle with a blue screw-on lid, turned in after class.',
+        category: 'Other',
+        dateLost: DateTime(now.year, now.month, now.day - 1),
+        location: 'Engineering Building, Room 204',
+        status: 'Open',
+        createdAt: now.subtract(const Duration(hours: 8)),
+        type: 'found',
+      ),
+      LostReport(
+        id: 'demo-report-found-earbuds-case',
+        ownerId: '',
+        ownerEmail: 'demo@cadt.edu.kh',
+        title: 'White wireless earbuds case',
+        description:
+            'Small white charging case found on a table. Earbuds were inside.',
+        category: 'Electronics',
+        dateLost: DateTime(now.year, now.month, now.day - 2),
+        location: 'Student Cafeteria',
+        status: 'Open',
+        createdAt: now.subtract(const Duration(days: 2, hours: 3)),
+        type: 'found',
+      ),
+      LostReport(
+        id: 'demo-report-found-notebook',
+        ownerId: '',
+        ownerEmail: 'demo@cadt.edu.kh',
+        title: 'Blue course notebook',
+        description:
+            'A5 blue notebook with handwritten lecture notes, left in the library.',
+        category: 'Books',
+        dateLost: DateTime(now.year, now.month, now.day - 3),
+        location: 'Main Library, 2nd floor',
+        status: 'Open',
+        createdAt: now.subtract(const Duration(days: 3, hours: 2)),
+        type: 'found',
+      ),
     ];
   }
 
