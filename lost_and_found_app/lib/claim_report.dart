@@ -5,7 +5,7 @@ import 'auth_service.dart';
 import 'local_store.dart';
 import 'lost_report.dart';
 
-const List<String> claimStatuses = <String>['Pending', 'Approved', 'Rejected'];
+const List<String> claimStatuses = <String>['Pending', 'Accepted', 'Rejected'];
 
 class LostReportClaim {
   const LostReportClaim({
@@ -66,6 +66,14 @@ class LostReportClaimRepository {
         claims.map((claim) => claim.toJson()).toList(),
       );
 
+  static Future<List<LostReportClaim>> forCurrentUser() async {
+    final user = AuthService.currentUser;
+    if (user == null) return const <LostReportClaim>[];
+    final claims = await _claims();
+    return claims.where((claim) => claim.claimantId == user.id).toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  }
+
   /// Submits a claim for [report] as the signed-in user (PMCLF-14).
   static Future<LostReportClaim> add({
     required LostReport report,
@@ -110,11 +118,36 @@ class LostReportClaimRepository {
     return claim;
   }
 
-  // Stubs kept for PMCLF-18 so staff review still compiles
-  static Future<List<LostReportClaim>> allForStaffReview() async =>
-      const <LostReportClaim>[];
+  static Future<List<LostReportClaim>> allForStaffReview() async {
+    if (!AuthService.canReview) throw const AccessDeniedException();
+    final claims = await _claims();
+    return claims..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  }
 
-  static Future<void> review(String claimId, String status) async {}
+  static Future<void> review(String claimId, String status) async {
+    if (!AuthService.canReview) throw const AccessDeniedException();
+    const allowed = <String>{'Pending', 'Accepted', 'Approved', 'Rejected'};
+    if (!allowed.contains(status)) {
+      throw ArgumentError('Invalid claim status: $status');
+    }
+
+    final claims = await _claims();
+    final index = claims.indexWhere((claim) => claim.id == claimId);
+    if (index == -1) throw StateError('Claim not found.');
+
+    final existing = claims[index];
+    claims[index] = LostReportClaim(
+      id: existing.id,
+      reportId: existing.reportId,
+      reportTitle: existing.reportTitle,
+      claimantId: existing.claimantId,
+      claimantEmail: existing.claimantEmail,
+      details: existing.details,
+      status: status,
+      createdAt: existing.createdAt,
+    );
+    await _save(claims);
+  }
 }
 
 /// Asks for proof of ownership and saves the claim (PMCLF-14).
@@ -232,11 +265,136 @@ class _ClaimDialogState extends State<_ClaimDialog> {
   }
 }
 
-class MyClaimsPage extends StatelessWidget {
+class MyClaimsPage extends StatefulWidget {
   const MyClaimsPage({super.key});
 
   @override
-  Widget build(BuildContext context) => const Scaffold(
-    body: Center(child: Text('Claims are not available yet.')),
-  );
+  State<MyClaimsPage> createState() => _MyClaimsPageState();
+}
+
+class _MyClaimsPageState extends State<MyClaimsPage> {
+  late Future<List<LostReportClaim>> _claimsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  void _reload() {
+    _claimsFuture = LostReportClaimRepository.forCurrentUser();
+  }
+
+  Future<void> _updateStatus(String claimId, String newStatus) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await LostReportClaimRepository.review(claimId, newStatus);
+      setState(_reload);
+      messenger.showSnackBar(
+        SnackBar(content: Text('Claim marked as $newStatus.')),
+      );
+    } on AccessDeniedException {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Only authorized staff can review claims.')),
+      );
+    }
+  }
+
+  Color _statusColor(String status) => switch (status) {
+    'Accepted' || 'Approved' => AppColors.success,
+    'Rejected' => AppColors.danger,
+    _ => AppColors.warning,
+  };
+
+  Color _statusBackground(String status) => switch (status) {
+    'Accepted' || 'Approved' => AppColors.successSoft,
+    'Rejected' => AppColors.dangerSoft,
+    _ => AppColors.warningSoft,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final user = AuthService.currentUser;
+
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      appBar: AppBar(title: const Text('My Claims')),
+      body: user == null
+          ? const Center(child: Text('Please log in to view your claims.'))
+          : FutureBuilder<List<LostReportClaim>>(
+              future: _claimsFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final claims = snapshot.data ?? const <LostReportClaim>[];
+                if (claims.isEmpty) {
+                  return const Center(
+                    child: Text('You have not submitted any claims yet.'),
+                  );
+                }
+
+                return ListView.separated(
+                  padding: const EdgeInsets.all(AppSpace.xl),
+                  itemCount: claims.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: AppSpace.md),
+                  itemBuilder: (context, index) {
+                    final claim = claims[index];
+                    return Container(
+                      padding: const EdgeInsets.all(AppSpace.lg),
+                      decoration: AppStyle.card(),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  claim.reportTitle,
+                                  style: AppText.title,
+                                ),
+                              ),
+                              AppStatusChip(
+                                label: claim.status,
+                                color: _statusColor(claim.status),
+                                background: _statusBackground(claim.status),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpace.xs),
+                          Text(
+                            'Claim ID: ${claim.id}',
+                            style: AppText.muted,
+                          ),
+                          const SizedBox(height: AppSpace.sm),
+                          Text(claim.details, style: AppText.body),
+                          if (AuthService.canReview &&
+                              claim.status == 'Pending') ...[
+                            const SizedBox(height: AppSpace.md),
+                            Wrap(
+                              spacing: AppSpace.sm,
+                              children: [
+                                FilledButton(
+                                  onPressed: () =>
+                                      _updateStatus(claim.id, 'Accepted'),
+                                  child: const Text('Accept'),
+                                ),
+                                OutlinedButton(
+                                  onPressed: () =>
+                                      _updateStatus(claim.id, 'Rejected'),
+                                  child: const Text('Reject'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+    );
+  }
 }
