@@ -1,10 +1,3 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -12,14 +5,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
-import 'package:lost_and_found_app/auth_service.dart';
+import 'package:lost_and_found_app/admin_dashboard.dart';
+import 'package:lost_and_found_app/firebase/auth_service.dart';
 import 'package:lost_and_found_app/claim_report.dart';
 import 'package:lost_and_found_app/main.dart';
 import 'package:lost_and_found_app/lost_report.dart';
+import 'package:lost_and_found_app/local_store.dart';
 import 'package:lost_and_found_app/profile_page.dart';
 import 'package:lost_and_found_app/user_access.dart';
 
 void main() {
+  setUp(() {
+    LostReportRepository.demoSeedingEnabled = false;
+  });
+
+  tearDown(() {
+    LostReportRepository.demoSeedingEnabled = true;
+  });
+
   test(
     'Local signup defaults to student and only admin can assign roles',
     () async {
@@ -106,6 +109,133 @@ void main() {
   );
 
   testWidgets(
+    'Preconfigured admin can set password and open admin dashboard',
+    (WidgetTester tester) async {
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      tester.view.physicalSize = const Size(900, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(() {
+        AuthService.setCurrentUserForTesting(null);
+        LostReportSession.signOut();
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: LoginPage()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create an account'));
+      await tester.pumpAndSettle();
+
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'Campus Admin');
+      await tester.enterText(fields.at(1), 'admin@cadt.edu.kh');
+      await tester.enterText(fields.at(2), 'admin-pass-123');
+      await tester.enterText(fields.at(3), 'admin-pass-123');
+      expect(
+        find.text(
+          'This email has a preset role. First-time users can create a password here.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
+      await tester.pumpAndSettle();
+
+      expect(AuthService.currentUser?.role, UserRole.admin);
+      expect(find.text('Admin Dashboard'), findsOneWidget);
+
+      await AuthService.signOut();
+      AuthService.setCurrentUserForTesting(null);
+      final signedIn = await AuthService.login(
+        'admin@cadt.edu.kh',
+        'admin-pass-123',
+      );
+      expect(signedIn?.role, UserRole.admin);
+    },
+  );
+
+  test('Local admin account can be reset for fresh signup', () async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() {
+      AuthService.setCurrentUserForTesting(null);
+      LostReportSession.signOut();
+    });
+
+    expect(
+      await AuthService.register(
+        'Old Admin',
+        'admin@cadt.edu.kh',
+        'old-pass-123',
+      ),
+      isNull,
+    );
+    expect(
+      (await AuthService.login(
+        'admin@cadt.edu.kh',
+        'old-pass-123',
+      ))?.role,
+      UserRole.admin,
+    );
+
+    await AuthService.deleteLocalAccount('admin@cadt.edu.kh');
+    expect(
+      await AuthService.login('admin@cadt.edu.kh', 'old-pass-123'),
+      isNull,
+    );
+    expect(
+      await AuthService.register(
+        'Fresh Admin',
+        'admin@cadt.edu.kh',
+        'fresh-pass-123',
+      ),
+      isNull,
+    );
+    expect(
+      (await AuthService.login(
+        'admin@cadt.edu.kh',
+        'fresh-pass-123',
+      ))?.role,
+      UserRole.admin,
+    );
+  });
+
+  test('Legacy student on admin email is promoted at login', () async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() {
+      AuthService.setCurrentUserForTesting(null);
+      LostReportSession.signOut();
+    });
+
+    await AuthService.register(
+      'Legacy Admin',
+      'admin@cadt.edu.kh',
+      'legacy-pass-123',
+    );
+    final users = (await LocalStore.readRecords('campus_find_users'))
+        .map(UserRecord.fromJson)
+        .map(
+          (user) => user.email == 'admin@cadt.edu.kh'
+              ? user.withRole(UserRole.student)
+              : user,
+        )
+        .toList();
+    await LocalStore.writeRecords(
+      'campus_find_users',
+      users.map((user) => user.toJson()).toList(),
+    );
+
+    final signedIn = await AuthService.login(
+      'admin@cadt.edu.kh',
+      'legacy-pass-123',
+    );
+    expect(signedIn?.role, UserRole.admin);
+    expect(AuthService.currentUser?.role, UserRole.admin);
+  });
+
+  testWidgets(
     'Preconfigured staff can set their password through registration',
     (WidgetTester tester) async {
       SharedPreferencesAsyncPlatform.instance =
@@ -127,7 +257,7 @@ void main() {
       await tester.enterText(fields.at(3), 'staff-test-pass-123');
       expect(
         find.text(
-          'Staff access is assigned to this email. First-time users can create a password here.',
+          'This email has a preset role. First-time users can create a password here.',
         ),
         findsOneWidget,
       );
@@ -380,7 +510,97 @@ void main() {
     );
     expect(AuthService.currentUser?.email, 'signup-flow-test@gmail.com');
     expect(AuthService.currentUser?.role, UserRole.student);
-    expect(find.byType(MyReportsPage), findsOneWidget);
+    expect(find.byType(BrowseItemsPage), findsOneWidget);
+  });
+
+  testWidgets('Login opens Browse with demo listings', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    LostReportRepository.demoSeedingEnabled = true;
+    tester.view.physicalSize = const Size(900, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(() {
+      AuthService.setCurrentUserForTesting(null);
+      LostReportSession.signOut();
+    });
+
+    await AuthService.register(
+      'Browse Student',
+      'browse-login@gmail.com',
+      'student-pass-123',
+    );
+    await tester.pumpWidget(const MaterialApp(home: LoginPage()));
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'browse-login@gmail.com');
+    await tester.enterText(fields.at(1), 'student-pass-123');
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BrowseItemsPage), findsOneWidget);
+    expect(find.text('Blue backpack'), findsOneWidget);
+  });
+
+  testWidgets('Claim dialog submits details for signed-in user', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    const claimant = UserRecord(
+      id: 'claim-dialog-uid',
+      name: 'Claimant',
+      email: 'claim-dialog@gmail.com',
+      passwordSalt: '',
+      passwordHash: '',
+      role: UserRole.student,
+    );
+    AuthService.setCurrentUserForTesting(claimant);
+    LostReportSession.signIn(claimant.email);
+    addTearDown(() {
+      AuthService.setCurrentUserForTesting(null);
+      LostReportSession.signOut();
+    });
+
+    final report = await LostReportRepository.add(
+      title: 'Claim dialog backpack',
+      description: 'Navy backpack with a name tag',
+      category: 'Bags',
+      dateLost: DateTime(2026, 2, 2),
+      location: 'Library',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => FilledButton(
+              key: const Key('open-claim-dialog'),
+              onPressed: () => showClaimDialog(context, report),
+              child: const Text('Open claim dialog'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('open-claim-dialog')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('claim-details-field')),
+      'It has my name tag inside.',
+    );
+    await tester.tap(find.byKey(const Key('claim-submit-button')));
+    await tester.pumpAndSettle();
+
+    final claims = await LostReportClaimRepository.claimsFor(claimant.email);
+    expect(claims, hasLength(1));
+    expect(claims.single.reportId, report.id);
+    expect(claims.single.details, 'It has my name tag inside.');
+    expect(find.byKey(const Key('claim-submit-button')), findsNothing);
   });
 
   testWidgets('Students are denied direct access to staff review', (
@@ -875,5 +1095,147 @@ void main() {
     final updated = (await LostReportRepository.reportsFor(owner.id))
         .firstWhere((item) => item.id == report.id);
     expect(updated.status, LostReportRepository.closedStatus);
+  });
+
+  testWidgets('Admin navigation hides claim options', (tester) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    tester.view.physicalSize = const Size(900, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const admin = UserRecord(
+      id: 'admin-nav-uid',
+      name: 'Admin',
+      email: 'admin-nav@cadt.edu.kh',
+      passwordSalt: '',
+      passwordHash: '',
+      role: UserRole.admin,
+    );
+    AuthService.setCurrentUserForTesting(admin);
+    LostReportSession.signIn(admin.email);
+    addTearDown(() {
+      AuthService.setCurrentUserForTesting(null);
+      LostReportSession.signOut();
+    });
+
+    await LostReportRepository.add(
+      title: 'Admin navigation calculator',
+      description: 'Black calculator',
+      category: 'Other',
+      dateLost: DateTime(2026, 3, 3),
+      location: 'Library',
+    );
+
+    await tester.pumpWidget(const MaterialApp(home: BrowseItemsPage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('My Claims'), findsNothing);
+    expect(find.text('Admin Dashboard'), findsOneWidget);
+    expect(find.text('Claim item'), findsNothing);
+    expect(find.text('View details'), findsWidgets);
+  });
+
+  testWidgets('Admin dashboard updates claim status', (tester) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    const claimant = UserRecord(
+      id: 'admin-claim-claimant-uid',
+      name: 'Claimant',
+      email: 'admin-claim-claimant@gmail.com',
+      passwordSalt: '',
+      passwordHash: '',
+      role: UserRole.student,
+    );
+    AuthService.setCurrentUserForTesting(claimant);
+    LostReportSession.signIn(claimant.email);
+
+    final report = await LostReportRepository.add(
+      title: 'Admin dashboard calculator',
+      description: 'Black scientific calculator',
+      category: 'Other',
+      dateLost: DateTime(2026, 1, 7),
+      location: 'Library',
+    );
+    final claim = await LostReportClaimRepository.submit(
+      reportId: report.id,
+      details: 'It has my name on the back.',
+    );
+
+    AuthService.setCurrentUserForTesting(
+      const UserRecord(
+        id: 'admin-dashboard-uid',
+        name: 'Admin',
+        email: 'admin-dashboard@cadt.edu.kh',
+        passwordSalt: '',
+        passwordHash: '',
+        role: UserRole.admin,
+      ),
+    );
+    addTearDown(() {
+      AuthService.setCurrentUserForTesting(null);
+      LostReportSession.signOut();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: AdminDashboardPage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Admin dashboard'), findsOneWidget);
+    expect(
+      find.byKey(Key('admin_claim_accept_${claim.id}')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(Key('admin_claim_accept_${claim.id}')));
+    await tester.pumpAndSettle();
+
+    final updated = (await LostReportClaimRepository.allForStaffReview())
+        .firstWhere((item) => item.id == claim.id);
+    expect(ClaimStatus.display(updated.status), ClaimStatus.accepted);
+    expect(
+      find.descendant(
+        of: find.byKey(Key('admin_claim_${claim.id}')),
+        matching: find.text(ClaimStatus.accepted),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Students are denied access to admin dashboard', (tester) async {
+    AuthService.setCurrentUserForTesting(
+      const UserRecord(
+        id: 'student-uid',
+        name: 'Student',
+        email: 'student@cadt.edu.kh',
+        passwordSalt: '',
+        passwordHash: '',
+        role: UserRole.student,
+      ),
+    );
+    addTearDown(() => AuthService.setCurrentUserForTesting(null));
+
+    await tester.pumpWidget(const MaterialApp(home: AdminDashboardPage()));
+
+    expect(find.text('Access denied'), findsNWidgets(2));
+    expect(find.byKey(const Key('admin_dashboard_refresh')), findsNothing);
+  });
+
+  testWidgets('Browse shows seeded demo reports', (tester) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    LostReportRepository.demoSeedingEnabled = true;
+
+    await LostReportRepository.seedDemoReports();
+    final seeded = await LostReportRepository.allListings();
+    expect(seeded.map((report) => report.title), contains('Blue backpack'));
+
+    await tester.pumpWidget(const MaterialApp(home: BrowseItemsPage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Blue backpack'), findsOneWidget);
+    expect(find.text('Scientific calculator'), findsOneWidget);
+    expect(find.text('Student ID card'), findsOneWidget);
+    expect(find.text('Black umbrella'), findsOneWidget);
   });
 }

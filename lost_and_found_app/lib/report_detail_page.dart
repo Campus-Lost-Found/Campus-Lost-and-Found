@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app_style.dart';
-import 'auth_service.dart';
+import 'firebase/auth_service.dart';
 import 'claim_report.dart';
 import 'lost_report.dart';
 
@@ -25,7 +25,10 @@ class ReportDetailPage extends StatelessWidget {
 
   bool get _isOwner => AuthService.currentUser?.id == report.ownerId;
   bool get _canClaim =>
-      !_isOwner && report.status != 'Resolved' && report.status != 'Rejected';
+      !_isOwner &&
+      !AuthService.canManageRoles &&
+      report.status != 'Resolved' &&
+      report.status != 'Rejected';
 
   Color get _statusColor => switch (report.status) {
     'Resolved' => AppColors.success,
@@ -229,7 +232,13 @@ class ReportDetailPage extends StatelessWidget {
       FilledButton.icon(
         onPressed: _canClaim ? () => _handleClaimTap(context) : null,
         icon: const Icon(Icons.app_registration_outlined),
-        label: Text(_canClaim ? 'Claim this item' : 'No longer claimable'),
+        label: Text(
+          _canClaim
+              ? 'Claim this item'
+              : AuthService.canManageRoles
+              ? 'Admins cannot claim'
+              : 'No longer claimable',
+        ),
         style: AppStyle.primaryButton(),
       ),
     ];

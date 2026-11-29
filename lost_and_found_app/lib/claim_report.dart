@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app_style.dart';
-import 'auth_service.dart';
+import 'firebase/auth_service.dart';
 import 'local_store.dart';
 import 'lost_report.dart';
 import 'track_claim.dart';
@@ -399,98 +399,113 @@ class MyClaimsPage extends TrackClaimPage {
   const MyClaimsPage({super.key, super.newClaim});
 }
 
+class _ClaimDialog extends StatefulWidget {
+  const _ClaimDialog({required this.report});
+
+  final LostReport report;
+
+  @override
+  State<_ClaimDialog> createState() => _ClaimDialogState();
+}
+
+class _ClaimDialogState extends State<_ClaimDialog> {
+  final controller = TextEditingController();
+  final formKey = GlobalKey<FormState>();
+  var errorMessage = '';
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (!(formKey.currentState?.validate() ?? false)) return;
+    setState(() => errorMessage = '');
+    try {
+      final submitted = await LostReportClaimRepository.submit(
+        reportId: widget.report.id,
+        details: controller.text,
+      );
+      if (mounted) Navigator.of(context).pop(submitted);
+    } on StateError catch (error) {
+      setState(() => errorMessage = error.message);
+    } on AccessDeniedException {
+      setState(
+        () => errorMessage = 'Please sign in before claiming an item.',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Claim "${widget.report.title}"'),
+      content: Form(
+        key: formKey,
+        child: SingleChildScrollView(
+          child: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Explain how you know this item is yours. Staff will review your claim.',
+                  style: AppText.muted,
+                ),
+                const SizedBox(height: AppSpace.lg),
+                TextFormField(
+                  key: const Key('claim-details-field'),
+                  controller: controller,
+                  maxLines: 4,
+                  decoration: AppStyle.field(
+                    'Claim details',
+                    hint: 'Colour, brand, serial number or markings',
+                  ),
+                  validator: (value) =>
+                      (value == null || value.trim().isEmpty)
+                      ? 'Please describe why this item is yours'
+                      : null,
+                ),
+                if (errorMessage.isNotEmpty) ...[
+                  const SizedBox(height: AppSpace.md),
+                  Text(
+                    errorMessage,
+                    style: const TextStyle(color: AppColors.danger),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.icon(
+          key: const Key('claim-submit-button'),
+          onPressed: submit,
+          icon: const Icon(Icons.send_outlined, size: 16),
+          label: const Text('Submit claim'),
+          style: AppStyle.primaryButton(),
+        ),
+      ],
+    );
+  }
+}
+
 Future<LostReportClaim?> showClaimDialog(
   BuildContext context,
   LostReport report,
 ) async {
-  final controller = TextEditingController();
-  var errorMessage = '';
-
   final claim = await showDialog<LostReportClaim>(
     context: context,
-    builder: (dialogContext) {
-      return StatefulBuilder(
-        builder: (builderContext, setState) {
-          Future<void> submit() async {
-            if (!(Form.maybeOf(builderContext)?.validate() ?? false)) return;
-            setState(() => errorMessage = '');
-            try {
-              final submitted = await LostReportClaimRepository.submit(
-                reportId: report.id,
-                details: controller.text,
-              );
-              if (dialogContext.mounted) {
-                Navigator.of(dialogContext).pop(submitted);
-              }
-            } on StateError catch (error) {
-              setState(() => errorMessage = error.message);
-            } on AccessDeniedException {
-              setState(
-                () => errorMessage = 'Please sign in before claiming an item.',
-              );
-            }
-          }
-
-          return AlertDialog(
-            title: Text('Claim "${report.title}"'),
-            content: Form(
-              child: SingleChildScrollView(
-                child: SizedBox(
-                  width: 420,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Explain how you know this item is yours. Staff will review your claim.',
-                        style: AppText.muted,
-                      ),
-                      const SizedBox(height: AppSpace.lg),
-                      TextFormField(
-                        key: const Key('claim-details-field'),
-                        controller: controller,
-                        maxLines: 4,
-                        decoration: AppStyle.field(
-                          'Claim details',
-                          hint: 'Colour, brand, serial number or markings',
-                        ),
-                        validator: (value) =>
-                            (value == null || value.trim().isEmpty)
-                            ? 'Please describe why this item is yours'
-                            : null,
-                      ),
-                      if (errorMessage.isNotEmpty) ...[
-                        const SizedBox(height: AppSpace.md),
-                        Text(
-                          errorMessage,
-                          style: const TextStyle(color: AppColors.danger),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Cancel'),
-              ),
-              FilledButton.icon(
-                key: const Key('claim-submit-button'),
-                onPressed: submit,
-                icon: const Icon(Icons.send_outlined, size: 16),
-                label: const Text('Submit claim'),
-                style: AppStyle.primaryButton(),
-              ),
-            ],
-          );
-        },
-      );
-    },
+    builder: (_) => _ClaimDialog(report: report),
   );
 
-  controller.dispose();
   if (claim == null || !context.mounted) return claim;
   ScaffoldMessenger.of(context).showSnackBar(
     const SnackBar(

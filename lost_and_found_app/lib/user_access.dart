@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 
 import 'app_style.dart';
-import 'auth_service.dart';
+import 'firebase/auth_service.dart';
 import 'lost_report.dart';
 
 // ---------------------------------------------------------------------------
@@ -47,17 +48,20 @@ class _LoginPageState extends State<LoginPage> {
         if (mounted) {
           setState(
             () => _error = needsSetup
-                ? 'Set up this preconfigured staff account using "Create an account".'
+                ? 'Set up this preconfigured account using "Create an account".'
                 : 'Invalid email or password. Please try again.',
           );
         }
         return;
       }
       LostReportSession.signIn(user.email);
+      try {
+        await LostReportRepository.seedDemoReports();
+      } catch (_) {}
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => const MyReportsPage()),
+        MaterialPageRoute(builder: (_) => const BrowseItemsPage()),
       );
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message.toString());
@@ -464,6 +468,23 @@ class _LoginFormPanel extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (kDebugMode && !AuthService.usingFirebase)
+                  TextButton(
+                    key: const Key('reset-admin-account-button'),
+                    onPressed: () async {
+                      await AuthService.deleteLocalAccount('admin@cadt.edu.kh');
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Admin signup reset. You can create it again.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                    child: const Text('Reset admin signup (debug)'),
+                  ),
               ],
             ),
           ),
@@ -555,6 +576,9 @@ class _RegisterPageState extends State<RegisterPage> {
         return;
       }
       LostReportSession.signIn(user.email);
+      try {
+        await LostReportRepository.seedDemoReports();
+      } catch (_) {}
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -563,7 +587,7 @@ class _RegisterPageState extends State<RegisterPage> {
       );
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => const MyReportsPage()),
+        MaterialPageRoute(builder: (_) => const BrowseItemsPage()),
       );
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message.toString());
@@ -598,7 +622,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     const Text('Create your account', style: AppText.heading),
                     const SizedBox(height: AppSpace.sm),
                     const Text(
-                      'Students can register; preconfigured staff can set up their password here.',
+                      'Students can register; preconfigured staff and admin can set up their password here.',
                       style: AppText.muted,
                     ),
                     const SizedBox(height: AppSpace.xl),
@@ -632,11 +656,14 @@ class _RegisterPageState extends State<RegisterPage> {
                       },
                     ),
                     if (AuthService.isPreconfiguredStaffEmail(
-                      _emailCtrl.text,
-                    )) ...[
+                          _emailCtrl.text,
+                        ) ||
+                        AuthService.isPreconfiguredAdminEmail(
+                          _emailCtrl.text,
+                        )) ...[
                       const SizedBox(height: 8),
                       const Text(
-                        'Staff access is assigned to this email. First-time users can create a password here.',
+                        'This email has a preset role. First-time users can create a password here.',
                         style: TextStyle(
                           color: AppColors.primaryBright,
                           fontWeight: FontWeight.w600,

@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lost_and_found_app/upload_pic.dart';
 
 import 'app_style.dart';
-import 'auth_service.dart';
+import 'firebase/auth_service.dart';
 import 'claim_report.dart';
 import 'local_store.dart';
 import 'manage_report.dart';
@@ -30,6 +30,7 @@ class LostReport {
   final DateTime createdAt;
   final Uint8List? photoBytes;
   final String? photoName;
+  final String? photoUrl;
   final String type;
 
   const LostReport({
@@ -45,6 +46,7 @@ class LostReport {
     required this.createdAt,
     this.photoBytes,
     this.photoName,
+    this.photoUrl,
     this.type = 'lost',
   });
 
@@ -67,6 +69,7 @@ class LostReport {
           ? null
           : base64Decode(data['photoBytes'] as String),
       photoName: data['photoName'] as String?,
+      photoUrl: data['photoUrl'] as String?,
       type: data['type'] as String? ?? 'lost',
     );
   }
@@ -84,6 +87,7 @@ class LostReport {
     'createdAt': createdAt.toIso8601String(),
     'photoBytes': photoBytes == null ? null : base64Encode(photoBytes!),
     'photoName': photoName,
+    'photoUrl': photoUrl,
     'type': type,
   };
 }
@@ -138,9 +142,84 @@ class LostReportAuditRecord {
 class LostReportRepository {
   static const String _storageKey = 'campus_find_reports';
   static const String _auditKey = 'campus_find_report_audit';
+  static const String _demoSeedKey = 'campus_find_demo_seeded';
   static const String closedStatus = 'Closed';
 
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+  static bool demoSeedingEnabled = true;
+
+  static List<LostReport> _demoReports() {
+    final now = DateTime.now();
+    return <LostReport>[
+      LostReport(
+        id: 'demo-report-blue-backpack',
+        ownerId: '',
+        ownerEmail: 'demo@cadt.edu.kh',
+        title: 'Blue backpack',
+        description:
+            'Lost near the library entrance. It has a small red keychain on the zipper.',
+        category: 'Backpack',
+        dateLost: DateTime(now.year, now.month, now.day - 1),
+        location: 'Main Library',
+        status: 'Open',
+        createdAt: now.subtract(const Duration(days: 1)),
+      ),
+      LostReport(
+        id: 'demo-report-scientific-calculator',
+        ownerId: '',
+        ownerEmail: 'demo@cadt.edu.kh',
+        title: 'Scientific calculator',
+        description:
+            'Black Casio calculator with a name sticker on the back cover.',
+        category: 'Other',
+        dateLost: DateTime(now.year, now.month, now.day - 2),
+        location: 'Lecture Hall 2',
+        status: 'Open',
+        createdAt: now.subtract(const Duration(days: 2)),
+      ),
+      LostReport(
+        id: 'demo-report-student-id',
+        ownerId: '',
+        ownerEmail: 'demo@cadt.edu.kh',
+        title: 'Student ID card',
+        description:
+            'ID card with a blue lanyard and a small crack on the lower right corner.',
+        category: 'Other',
+        dateLost: DateTime(now.year, now.month, now.day - 3),
+        location: 'Cafeteria',
+        status: 'Open',
+        createdAt: now.subtract(const Duration(days: 3)),
+      ),
+      LostReport(
+        id: 'demo-report-black-umbrella',
+        ownerId: '',
+        ownerEmail: 'demo@cadt.edu.kh',
+        title: 'Black umbrella',
+        description:
+            'Found folded at the main gate. Handle has white tape around it.',
+        category: 'Other',
+        dateLost: DateTime(now.year, now.month, now.day - 4),
+        location: 'Main Gate',
+        status: 'Open',
+        createdAt: now.subtract(const Duration(days: 4)),
+        type: 'found',
+      ),
+    ];
+  }
+
+  static Future<void> seedDemoReports() async {
+    if (!demoSeedingEnabled) return;
+
+    final reports = await _reports();
+    var changed = false;
+    for (final demo in _demoReports()) {
+      if (reports.any((report) => report.id == demo.id)) continue;
+      reports.add(demo);
+      changed = true;
+    }
+    if (changed) await _save(reports);
+    await LocalStore.writeString(_demoSeedKey, 'true');
+  }
 
   static Future<List<LostReport>> _reports() async {
     final records = await LocalStore.readRecords(_storageKey);
@@ -235,6 +314,7 @@ class LostReportRepository {
       createdAt: report.createdAt,
       photoBytes: report.photoBytes,
       photoName: report.photoName,
+      photoUrl: report.photoUrl,
       type: report.type,
     );
     await _save(reports);
@@ -280,6 +360,7 @@ class LostReportRepository {
       createdAt: report.createdAt,
       photoBytes: clearPhoto ? null : photoBytes ?? report.photoBytes,
       photoName: clearPhoto ? null : photoName ?? report.photoName,
+      photoUrl: clearPhoto || photoBytes != null ? null : report.photoUrl,
       type: report.type,
     );
     reports[index] = edited;
@@ -325,6 +406,7 @@ class LostReportRepository {
       createdAt: report.createdAt,
       photoBytes: report.photoBytes,
       photoName: report.photoName,
+      photoUrl: report.photoUrl,
       type: report.type,
     );
     await _save(reports);
@@ -383,6 +465,7 @@ class LostReportRepository {
       createdAt: now,
       photoBytes: photoBytes,
       photoName: photoName,
+      photoUrl: null,
       type: type,
     );
     final reports = await _reports();
@@ -552,11 +635,12 @@ class _CampusHeaderState extends State<CampusHeader> {
       '/found',
       Icons.find_in_page_outlined,
     ),
-    const _HeaderLink(
-      'My Claims',
-      '/claims',
-      Icons.assignment_turned_in_outlined,
-    ),
+    if (!AuthService.canManageRoles)
+      const _HeaderLink(
+        'My Claims',
+        '/claims',
+        Icons.assignment_turned_in_outlined,
+      ),
     const _HeaderLink('My Reports', '/home', Icons.description_outlined),
     if (AuthService.canReview)
       const _HeaderLink(
@@ -564,12 +648,18 @@ class _CampusHeaderState extends State<CampusHeader> {
         '/staff',
         Icons.admin_panel_settings_outlined,
       ),
-    if (AuthService.canManageRoles)
+    if (AuthService.canManageRoles) ...[
+      const _HeaderLink(
+        'Admin Dashboard',
+        '/admin',
+        Icons.dashboard_outlined,
+      ),
       const _HeaderLink(
         'Manage Roles',
         '/roles',
         Icons.manage_accounts_outlined,
       ),
+    ],
   ];
 
   void _openLink(_HeaderLink link) {
@@ -2248,6 +2338,9 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
     super.initState();
     _listings = LostReportRepository.allListings();
     LostReportRepository.revision.addListener(_handleReportsChanged);
+    LostReportRepository.seedDemoReports().then((_) {
+      if (mounted) _handleReportsChanged();
+    }).catchError((Object _) {});
   }
 
   void _handleReportsChanged() {
@@ -2265,7 +2358,12 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
   }
 
   Widget _listingCard(BuildContext context, LostReport report) {
-    final isOwner = isOwnReport(report);
+    final canClaim = !isOwnReport(report) && !AuthService.canManageRoles;
+    void openDetails() => showReportDetailSheet(
+      context,
+      report,
+      onChanged: _refreshListings,
+    );
     return AppListingCard(
       title: report.title,
       description: report.description,
@@ -2276,21 +2374,9 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
       status: report.status,
       isFound: report.isFound,
       photoBytes: report.photoBytes,
-      actionLabel: isOwner ? 'View details' : 'Claim item',
-      onAction: isOwner
-          ? () => showReportDetailSheet(
-              context,
-              report,
-              onChanged: _refreshListings,
-            )
-          : () => showClaimDialog(context, report),
-      onTap: isOwner
-          ? () => showReportDetailSheet(
-              context,
-              report,
-              onChanged: _refreshListings,
-            )
-          : () => showClaimDialog(context, report),
+      actionLabel: canClaim ? 'Claim item' : 'View details',
+      onAction: canClaim ? () => showClaimDialog(context, report) : openDetails,
+      onTap: canClaim ? () => showClaimDialog(context, report) : openDetails,
     );
   }
 
@@ -2365,20 +2451,6 @@ class _BrowseItemsPageState extends State<BrowseItemsPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (AuthService.currentUser == null || LostReportSession.email == null) {
-      return Scaffold(
-        backgroundColor: AppColors.canvas,
-        body: Column(
-          children: [
-            const CampusHeader(activeItem: 'Browse Items'),
-            const Expanded(
-              child: Center(child: Text('Please log in to browse listings.')),
-            ),
-          ],
-        ),
-      );
-    }
-
     return Scaffold(
       backgroundColor: AppColors.canvas,
       body: Column(

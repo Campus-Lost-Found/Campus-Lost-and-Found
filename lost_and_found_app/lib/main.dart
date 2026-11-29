@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'admin_dashboard.dart';
 import 'app_style.dart';
-import 'auth_service.dart';
+import 'firebase/auth_service.dart';
+import 'firebase/firebase_bootstrap.dart';
 import 'found_report.dart';
 import 'lost_report.dart';
 import 'profile_page.dart';
@@ -11,6 +13,7 @@ import 'user_access.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await initializeFirebaseBackend();
   await AuthService.initialize();
   UserRecord? user;
   try {
@@ -19,7 +22,12 @@ Future<void> main() async {
     user = null;
   }
   final hasAccount = await AuthService.hasUsableAccounts();
-  if (user != null) LostReportSession.signIn(user.email);
+  if (user != null) {
+    LostReportSession.signIn(user.email);
+    try {
+      await LostReportRepository.seedDemoReports();
+    } catch (_) {}
+  }
   runApp(LostAndFoundApp(isSignedIn: user != null, needsSignUp: !hasAccount));
 }
 
@@ -55,6 +63,7 @@ class LostAndFoundApp extends StatelessWidget {
         '/profile': (_) => const ProfilePage(),
         '/staff': (_) => const StaffReviewPage(),
         '/roles': (_) => const RoleManagementPage(),
+        '/admin': (_) => const AdminDashboardPage(),
         '/search': (context) => SearchPage(
           query: (ModalRoute.of(context)?.settings.arguments as String?) ?? '',
         ),

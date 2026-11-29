@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lost_and_found_app/upload_pic.dart';
 
 import 'app_style.dart';
-import 'auth_service.dart';
+import 'firebase/auth_service.dart';
 import 'lost_report.dart';
 
 class FoundReport {
