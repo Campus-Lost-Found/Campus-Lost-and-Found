@@ -887,6 +887,7 @@ class _CampusHeaderState extends State<CampusHeader> {
       '/claims',
       Icons.assignment_turned_in_outlined,
     ),
+    const _HeaderLink('My Reports', '/home', Icons.description_outlined),
     if (AuthService.canReview)
       const _HeaderLink(
         'Staff Review',
@@ -903,6 +904,10 @@ class _CampusHeaderState extends State<CampusHeader> {
 
   void _openLink(_HeaderLink link) {
     if (link.label == widget.activeItem) return;
+    if (link.route == '/home') {
+      Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
+      return;
+    }
     if (link.label == 'Browse Items' && widget.onBrowseItems != null) {
       widget.onBrowseItems!();
       return;
@@ -954,13 +959,17 @@ class _CampusHeaderState extends State<CampusHeader> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          if (constraints.maxWidth >= 1100) {
-            return Row(
+          if (constraints.maxWidth >= 1400) {
+                     return Row(
               children: [
                 _brand(),
                 const SizedBox(width: 20),
-                ..._menuItems(),
-                const Spacer(),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(children: _menuItems()),
+                  ),
+                ),
                 SizedBox(width: 210, child: _searchField()),
                 const SizedBox(width: 8),
                 _notifications(context),
@@ -1004,6 +1013,14 @@ class _CampusHeaderState extends State<CampusHeader> {
   }
 
   Widget _brand() {
+    return InkWell(
+      onTap: () => Navigator.of(context)
+          .pushNamedAndRemoveUntil('/home', (_) => false),
+      child: _brandContent(),
+    );
+  }
+
+  Widget _brandContent() {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1246,7 +1263,7 @@ class _CampusHeaderState extends State<CampusHeader> {
     );
   }
 
-  bool get compactMode => MediaQuery.sizeOf(context).width < 1100;
+  bool get compactMode => MediaQuery.sizeOf(context).width < 1400;
 }
 
 class ReportLostPage extends StatefulWidget {
@@ -3310,6 +3327,21 @@ class _MyReportsPageState extends State<MyReportsPage> {
                                 status: report.status,
                                 isFound: report.isFound,
                                 photoBytes: report.photoBytes,
+                                actionLabel: 'View details',
+                                onAction: () => showReportDetailSheet(
+                                  context,
+                                  report,
+                                  onChanged: () {
+                                    _refreshReports();
+                                  },
+                                ),
+                                onTap: () => showReportDetailSheet(
+                                  context,
+                                  report,
+                                  onChanged: () {
+                                    _refreshReports();
+                                  },
+                                ),
                               ),
                               const SizedBox(height: AppSpace.md),
                             ],
